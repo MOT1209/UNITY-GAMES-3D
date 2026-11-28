@@ -6,6 +6,12 @@ Same status words as CURRENT_PROJECT_AUDIT.md. Tests = headless suites in `tests
 Baseline re-run: quick suite 6,968 passed / 3 failed, all three in `advanced_mechanics_validation` (flaky per-match header and
 feint-bite checks; header check now pooled over both AI matches). `career_p1_long_validation` 58 / 59. See README "Release status".
 
+Club economy, measured (`tools/measure_economy.tscn`, real pack, 297 AI clubs, 7 seasons, 2026-11-28): balance / opening balance,
+median 1.24x -> 1.54x -> 1.87x -> 2.20x -> 2.57x -> 2.92x -> 3.28x; after season 7 min 1.00x, p10 1.42x, p90 7.33x, max 9.12x; no club
+at or below zero; median season gain about +34 % of the opening balance every season. Before the prize fix (2026-11-20): median 7x,
+min 2.2x, max 20x. Verdict: inflation is roughly halved but not stopped - clubs still only ever gain, with no spending sink and no
+bankrupt club. Not tuned further (needs a design decision on AI-club spending: facilities, staff, transfer fees). Open.
+
 ## Player development ecosystem repair (2026-11-19)
 Details and findings: `FINAL_DEVELOPMENT_REPAIR_AUDIT.md`; design: `PLAYER_DEVELOPMENT_ARCHITECTURE.md`, `COACHING_STAFF_SYSTEM.md`, `YOUTH_ACADEMY_SYSTEM.md`, `PLAYER_DEVELOPMENT_BALANCING.md`.
 IMPLEMENTED + TESTED: calendar catch-up queue (no dropped weeks); 40 stored detailed attributes with the seven broad ones kept as match-engine input; plans / templates / sessions on detailed attributes; coaching leads per attribute, specialisations, no double-counted coaches; legacy first-team coach bridged to the tactical department; youth matches follow the plan and the specialist coach of the age group; training effect tests (every session, fatigue, overload injuries, coaching, match preparation); academy lineup / injury / loan / promotion / persistence checks; development screens show the detailed attributes (grouped, plan targets, recent changes); development state version 2 with migration of version-1 states. Suite: `detailed_attributes_validation` (47) and `player_development_validation` (281) plus the regression suites.
