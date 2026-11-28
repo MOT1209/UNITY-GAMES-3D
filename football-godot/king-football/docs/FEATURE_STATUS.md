@@ -6,11 +6,7 @@ Same status words as CURRENT_PROJECT_AUDIT.md. Tests = headless suites in `tests
 Baseline re-run: quick suite 6,968 passed / 3 failed, all three in `advanced_mechanics_validation` (flaky per-match header and
 feint-bite checks; header check now pooled over both AI matches). `career_p1_long_validation` 58 / 59. See README "Release status".
 
-Club economy, measured (`tools/measure_economy.tscn`, real pack, 297 AI clubs, 7 seasons, 2026-11-28): balance / opening balance,
-median 1.24x -> 1.54x -> 1.87x -> 2.20x -> 2.57x -> 2.92x -> 3.28x; after season 7 min 1.00x, p10 1.42x, p90 7.33x, max 9.12x; no club
-at or below zero; median season gain about +34 % of the opening balance every season. Before the prize fix (2026-11-20): median 7x,
-min 2.2x, max 20x. Verdict: inflation is roughly halved but not stopped - clubs still only ever gain, with no spending sink and no
-bankrupt club. Not tuned further (needs a design decision on AI-club spending: facilities, staff, transfer fees). Open.
+Club economy, measured (`tools/measure_economy.tscn`, real pack, 297 AI clubs, 7 seasons, 2026-11-28, balances read after each season's `end_season()` so league prizes are included): balance / opening balance, median 1.28x -> 1.59x -> 1.92x -> 2.27x -> 2.65x -> 2.97x -> 3.33x; after season 7 min 1.03x, p10 1.44x, p90 7.39x, max 9.25x; no club at or below zero; median season gain about +34 % of the opening balance every season. Before the prize fix (2026-11-20): median 7x, min 2.2x, max 20x. Verdict: inflation is roughly halved but not stopped - clubs still only ever gain, with no spending sink and no bankrupt club. Not tuned further (needs a design decision on AI-club spending: facilities, staff, transfer fees). Open.
 
 ## Player development ecosystem repair (2026-11-19)
 Details and findings: `FINAL_DEVELOPMENT_REPAIR_AUDIT.md`; design: `PLAYER_DEVELOPMENT_ARCHITECTURE.md`, `COACHING_STAFF_SYSTEM.md`, `YOUTH_ACADEMY_SYSTEM.md`, `PLAYER_DEVELOPMENT_BALANCING.md`.
