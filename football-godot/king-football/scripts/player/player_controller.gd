@@ -100,14 +100,22 @@ func _physics_process(delta: float) -> void:
 
 	# Target velocity keeps the input magnitude (≤ 1) — analog sticks keep
 	# partial speed, keyboard is normalized by Input.get_vector().
-	var target_velocity := world_dir * _resolve_max_speed(input) * speed_cap
+	var top := _resolve_max_speed(input) * speed_cap
+	if with_ball:
+		top *= carry_speed_factor()
+	var target_velocity := world_dir * top
 	# Phase M3: a sharp turn with the ball at the feet slows the player down (the ball has to come round with him).
 	if with_ball and world_dir != Vector3.ZERO and _horizontal_velocity.length() > 1.0 \
 			and rad_to_deg(_horizontal_velocity.angle_to(world_dir)) > SHARP_TURN_DEGREES:
 		target_velocity *= SHARP_TURN_SPEED
-	var rate := config.acceleration if world_dir != Vector3.ZERO else config.deceleration
-	if attribute_modifiers != null and world_dir != Vector3.ZERO:
-		rate *= attribute_modifiers.acceleration_multiplier()
+	var rate := config.deceleration
+	if world_dir != Vector3.ZERO:
+		rate = config.acceleration * acceleration_curve(_horizontal_velocity.length(), top)
+		if attribute_modifiers != null:
+			rate *= attribute_modifiers.acceleration_multiplier()
+		# Reversing against the current run is braking first: it uses the (stronger) deceleration.
+		if _horizontal_velocity.dot(target_velocity) < 0.0:
+			rate = maxf(rate, config.deceleration)
 	if _override_left > 0.0:
 		_override_left -= delta
 		target_velocity = _override_vel
@@ -170,8 +178,10 @@ func nudge(world_dv: Vector3) -> void:
 	_horizontal_velocity += dv
 
 
-## Off balance for `duration` s: top speed x `mult` (0.3..1).
+## Off balance for `duration` s: top speed x `mult` (0.3..1). The balance attribute shortens / lengthens the recovery.
 func lose_balance(duration: float, mult: float) -> void:
+	if attribute_modifiers != null:
+		duration *= attribute_modifiers.balance_recovery_factor()
 	_balance_left = maxf(_balance_left, duration)
 	_balance_mult = clampf(mult, 0.3, 1.0)
 
@@ -246,6 +256,31 @@ func _resolve_max_speed(input: Vector2) -> float:
 	return config.normal_speed * _speed_mult()
 
 
+## Acceleration gain multiplier at `speed` towards a top speed of `top`: burst from a standstill, taper near the top.
+func acceleration_curve(speed: float, top: float) -> float:
+	if top <= 0.01:
+		return 1.0
+	return lerpf(config.acceleration_burst, config.acceleration_taper, clampf(speed / top, 0.0, 1.0))
+
+
+## Top-speed share with the ball at the feet: config.dribble_speed_factor for an average player, +-3 % by close control.
+func carry_speed_factor() -> float:
+	var cc := attribute_modifiers.close_control() if attribute_modifiers != null else 0.5
+	return clampf(config.dribble_speed_factor + (cc - 0.5) * 0.06, 0.5, 1.0)
+
+
+## Largest turn rate (deg/s) right now: slower at sprint pace, with the ball, and for a less agile player.
+func turn_rate_cap() -> float:
+	var cap := config.max_turn_rate_degrees
+	cap *= lerpf(1.0, config.sprint_turn_factor, clampf(get_current_speed() / maxf(config.sprint_speed, 0.1), 0.0, 1.0))
+	if attribute_modifiers != null:
+		cap *= attribute_modifiers.agility_multiplier()
+	if with_ball:
+		var cc := attribute_modifiers.close_control() if attribute_modifiers != null else 0.5
+		cap *= config.dribble_turn_factor * (0.85 + 0.3 * cc)
+	return cap
+
+
 func _speed_mult() -> float:
 	return attribute_modifiers.speed_multiplier() if attribute_modifiers != null else 1.0
 
@@ -280,7 +315,7 @@ func _update_facing(world_dir: Vector3, delta: float) -> void:
 		var target_yaw := atan2(-world_dir.x, -world_dir.z)
 		var t := 1.0 - exp(-config.rotation_speed * delta)
 		var step := angle_difference(rotation.y, target_yaw) * t
-		var cap := deg_to_rad(config.max_turn_rate_degrees) * delta * (config.dribble_turn_factor if with_ball else 1.0)
+		var cap := deg_to_rad(turn_rate_cap()) * delta
 		rotation.y += clampf(step, -cap, cap)
 
 

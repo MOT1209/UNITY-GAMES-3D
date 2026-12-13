@@ -42,6 +42,8 @@ extends Resource
 @export_range(0.0, 20.0, 0.5) var shot_base_error: float = 9.0
 @export_range(0.0, 3.0, 0.05) var shot_charge_error: float = 0.8
 @export_range(0.0, 3.0, 0.05) var shot_pressure_error: float = 0.6
+## Gameplay core: the same pressure scaling for pass-family kicks (pass, through ball, cross); smaller than for shots.
+@export_range(0.0, 3.0, 0.05) var pass_pressure_error: float = 0.5
 
 @export_group("Lob Passing")
 ## Minimum lob power (horizontal speed change).

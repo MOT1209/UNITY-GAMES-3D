@@ -90,7 +90,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var planar := Vector3(velocity.x, 0.0, velocity.z)
 		var planar_speed := planar.length()
 		if planar_speed < config.settle_speed:
-			var damped := planar * 0.82
+			# 0.82 per 60 Hz step, expressed per second so the stop is the same at any physics tick rate.
+			var damped := planar * pow(0.82, state.step * 60.0)
 			if damped.length() < 0.02:
 				damped = Vector3.ZERO
 			velocity.x = damped.x

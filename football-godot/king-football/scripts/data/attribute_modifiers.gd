@@ -135,6 +135,21 @@ func foot_quality(side: float) -> float:
 	return weak_foot_quality()
 
 
+## Gameplay-core upgrade: how fast the body can turn (agility). 0.8 .. 1.2, neutral 1.0.
+func agility_multiplier() -> float:
+	return 1.0 + (detail("agility") - 0.5) * 0.4
+
+
+## Close control with the ball at the feet (ball control + dribbling skill), 0..1, neutral 0.5.
+func close_control() -> float:
+	return detail("ball_control") * 0.5 + detail("dribbling_skill") * 0.5
+
+
+## Duration factor of a balance loss: 1.3 (balance 0) .. 0.7 (balance 99), neutral 1.0.
+func balance_recovery_factor() -> float:
+	return 1.3 - detail("balance") * 0.6
+
+
 ## Body height (m) and mass (kg) for aerial reach and physical contact.
 func height_m() -> float:
 	return float(data.get_height_cm()) / 100.0 if data != null else 1.80
