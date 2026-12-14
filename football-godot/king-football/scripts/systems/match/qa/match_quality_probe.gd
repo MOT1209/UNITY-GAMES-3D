@@ -309,7 +309,7 @@ func report() -> Dictionary:
 			"still_pct": 100.0 * still_samples / maxf(field_samples, 1.0),
 			"crowd": crowd_sum / maxf(crowd_n, 1.0), "human_crowd": human_crowd_sum / maxf(human_crowd_n, 1.0),
 			"support_pct": 100.0 * support_ok / maxf(support_n, 1.0),
-			"human_support_pct": 100.0 * human_support_ok / maxf(human_support_n, 1.0), "samples": samples}
+			"human_support_pct": 100.0 * human_support_ok / maxf(human_support_n, 1.0), "samples": samples, "ai_events": m.ai_events.duplicate()}
 
 
 static func _avg(a: Array) -> float:

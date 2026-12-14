@@ -243,6 +243,7 @@ func restart_from(spot: Vector3, kicker_side: String, kind: String, taker: Dicti
 	m._needs_reset = false
 	m._pause_left = 1.5
 	m.ball.reset_ball(spot)
+	m.set_piece = {"kind": kind, "side": kicker_side, "spot": spot, "t": m._clock}     # Phase 3: read by MatchAIDriver
 	var defender_side := "away" if kicker_side == "home" else "home"
 	var goal_z := PitchSpace.opponent_goal(m.frame_side(kicker_side)).z
 	var penalty := kind == "penalty"

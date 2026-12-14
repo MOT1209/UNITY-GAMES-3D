@@ -13,6 +13,8 @@ static func update(m: MatchManager, delta: float) -> void:
 	var owner_side: String = owner.get("side", "")
 	_expire_incoming(m, owner)
 	_track_transition(m, owner_side)
+	_expire_set_piece(m)
+	_scout(m, owner_side, delta)
 	for side in ["home", "away"]:
 		var other := "away" if side == "home" else "home"
 		var data: Dictionary = m.sides[side]
@@ -22,6 +24,8 @@ static func update(m: MatchManager, delta: float) -> void:
 		var has_ball_team: bool = owner_side == side
 		var frame := m.frame_side(side)
 		var targets := TeamAI.formation_targets(frame, data["formation"], tactics, m.ball.global_position, has_ball_team)
+		var context := TeamAI.match_context(m.state.display_minute(), m.state.goal_difference(side))
+		var sp: Dictionary = m.set_piece
 		var countering: bool = has_ball_team and m._clock < float(m.ai_counter_until[side])
 		var counterpress: bool = not has_ball_team and m._clock < float(m.ai_counterpress_until[side])
 		# Phase M4: only a side WITHOUT the ball sends players at it. Before, the closest team-mate of the carrier also
@@ -40,6 +44,13 @@ static func update(m: MatchManager, delta: float) -> void:
 		if not has_ball_team:
 			# Nov 2026: a compact block that slides with the ball, a flat back line, man marking near the own goal
 			TeamAI.defensive_shape(targets, data["formation"], frame, m.ball.global_position)
+			# Phase 3: lean the block towards the flank the opponent keeps attacking down (observed, see `_scout`)
+			var lean := TeamAI.flank_bias(m.ai_scout[side]) if m.setup.difficulty >= AIDifficulty.NORMAL else 0
+			if lean != 0:
+				for i in range(1, targets.size()):
+					var t := targets[i]
+					t.x = clampf(t.x + lean * TeamAI.FLANK_SHIFT * PitchSpace.side_sign(frame), -PitchSpace.HALF_WIDTH + 2.0, PitchSpace.HALF_WIDTH - 2.0)
+					targets[i] = t
 			var busy: Array[int] = chasers.duplicate()
 			if cover >= 0:
 				busy.append(cover)
@@ -48,14 +59,24 @@ static func update(m: MatchManager, delta: float) -> void:
 				targets[s] = markers[s]
 			if cover >= 0:
 				targets[cover] = TeamAI.cover_spot(m.ball.global_position, PitchSpace.own_goal(frame))
+		if not sp.is_empty() and sp["kind"] == "corner":
+			_corner_targets(m, side, targets, sp, owner, frame, markers)
 		_keeper_one_on_one(m, side, other, owner, frame)
 		var goal_here := PitchSpace.opponent_goal(frame)
 		if has_ball_team:
 			var line := PlayerAI.offside_line(goal_here, m.ball.global_position, theirs)
-			_hold_the_line(targets, goal_here, line, _early_runners(m, side, targets, goal_here, line, delta))
+			# Phase 3: protecting a lead late, the forwards stop gambling on runs in behind; chasing, they go more often
+			var early: Array = [] if float(context["caution"]) > 0.5 \
+					else _early_runners(m, side, targets, goal_here, line, delta, 1.0 + float(context["urgency"]))
+			_hold_the_line(targets, goal_here, line, early)
 		var supporters: Dictionary = {}
-		if has_ball_team:
-			supporters = _support_spots(m, side, owner, targets, theirs, frame, countering)
+		if has_ball_team and not (not sp.is_empty() and sp["kind"] == "corner" and sp["side"] == side):
+			var short := SHORT_SUPPORT
+			if countering or float(context["urgency"]) > 0.5:
+				short = 1                                # more men ahead of the ball
+			elif float(context["caution"]) > 0.5:
+				short = 3                                # more safe options to keep it
+			supporters = _support_spots(m, side, owner, targets, theirs, frame, short)
 		var aerial := _aerial_players(m, side)
 		for e in m.entries[side]:
 			var ai: AIIntent = e["ai"]
@@ -85,9 +106,15 @@ static func update(m: MatchManager, delta: float) -> void:
 					"opponents": theirs, "is_keeper": slot == 0,
 					"difficulty": m.setup.difficulty, "attributes": e["mods"],
 					"profile": AIDifficulty.apply(tactics.pass_profile(), m.setup.difficulty),
-					"shoot_range": tactics.shoot_range() + AIDifficulty.shoot_range_bonus(m.setup.difficulty),
+					"shoot_range": tactics.shoot_range() + AIDifficulty.shoot_range_bonus(m.setup.difficulty) + URGENCY_RANGE * float(context["urgency"]),
 					"opp_keeper": theirs[0] if not theirs.is_empty() else Vector3.INF, "time": m._clock, "slot": slot,
-					"offside_mistake": m._rng.randf() < OFFSIDE_MISTAKE, "counter": countering})
+					"offside_mistake": m._rng.randf() < OFFSIDE_MISTAKE, "counter": countering,
+					"urgency": context["urgency"], "caution": context["caution"],
+					"set_piece": str(sp["kind"]) if is_owner and not sp.is_empty() and sp["side"] == side and not sp.get("decided", false) else "",
+					"set_piece_age": m._clock - float(sp.get("t", m._clock))})
+				if is_owner and e["cmd"].has("set_piece"):
+					m.set_piece["decided"] = true
+					_count(m, str(e["cmd"]["set_piece"]))
 				e["intent"] = intent_name(slot == 0, is_owner, (slot in chasers) and not is_owner, has_ball_team, e["cmd"])
 				if markers.has(slot) and not is_owner and not (slot in chasers):
 					e["intent"] = "MARK"
@@ -97,7 +124,7 @@ static func update(m: MatchManager, delta: float) -> void:
 					e["intent"] = "COUNTER_PRESS"
 				if countering and is_owner:
 					e["intent"] = "COUNTER_" + str(e["intent"])
-				if is_owner and m.advanced != null:
+				if is_owner and m.advanced != null and m.set_piece.get("side", "") != side:
 					_advanced_carrier(m, e, pos, theirs, frame)
 				if supporters.has(slot) and e["cmd"]["action"] == &"":
 					var spot: Vector3 = supporters[slot]
@@ -151,7 +178,7 @@ const EARLY_RUN_TIME := 1.2
 const EARLY_RUN_DEPTH := 1.5
 
 
-static func _early_runners(m: MatchManager, side: String, targets: Array[Vector3], goal: Vector3, line: float, delta: float) -> Array:
+static func _early_runners(m: MatchManager, side: String, targets: Array[Vector3], goal: Vector3, line: float, delta: float, rate_factor := 1.0) -> Array:
 	var out := []
 	for e in m.entries[side]:
 		var slot: int = e["slot"]
@@ -163,7 +190,7 @@ static func _early_runners(m: MatchManager, side: String, targets: Array[Vector3
 			out.append(slot)
 			continue
 		var depth := absf(goal.z - targets[slot].z)
-		if depth < line + 0.6 and depth < PitchSpace.HALF_LENGTH and m._rng.randf() < EARLY_RUN_RATE * delta:
+		if depth < line + 0.6 and depth < PitchSpace.HALF_LENGTH and m._rng.randf() < EARLY_RUN_RATE * rate_factor * delta:
 			e["early_run"] = EARLY_RUN_TIME
 			out.append(slot)
 	return out
@@ -179,7 +206,7 @@ const SHORT_SUPPORT := 2
 
 
 static func _support_spots(m: MatchManager, side: String, owner: Dictionary, targets: Array[Vector3], theirs: Array[Vector3], frame: String,
-		countering := false) -> Dictionary:
+		short := SHORT_SUPPORT) -> Dictionary:
 	var out := {}
 	if owner.is_empty():
 		return out
@@ -190,22 +217,125 @@ static func _support_spots(m: MatchManager, side: String, owner: Dictionary, tar
 		if e == owner or int(e["slot"]) == 0 or e["ai"] == null:
 			continue
 		var p := (e["node"] as Node3D).global_position
-		cands.append([Vector2(p.x - carrier.x, p.z - carrier.z).length(), int(e["slot"])])
+		cands.append([Vector2(p.x - carrier.x, p.z - carrier.z).length(), int(e["slot"]), e])
 	cands.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	var taken: Array = []
-	var short := 1 if countering else SHORT_SUPPORT
 	var i := 0
 	for c in cands.slice(0, AIDifficulty.support_players(m.setup.difficulty)):
 		var slot: int = c[1]
+		var e: Dictionary = c[2]
 		var forward := i >= short
 		i += 1
-		var spot := TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken, forward)
-		if spot == Vector3.INF and forward:
-			spot = TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken)     # nothing open ahead: a short option
+		# Phase 3: a supporter keeps his spot for SUPPORT_HOLD s while it is still good (no target switching every tick)
+		var spot: Vector3 = e.get("sup_spot", Vector3.INF)
+		if not (m._clock < float(e.get("sup_until", -1.0)) and support_still_good(spot, carrier, goal, theirs, taken)):
+			spot = TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken, forward)
+			if spot == Vector3.INF and forward:
+				spot = TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken)     # nothing open ahead: a short option
+			e["sup_spot"] = spot
+			e["sup_until"] = m._clock + SUPPORT_HOLD
 		if spot != Vector3.INF:
 			out[slot] = spot
 			taken.append(spot)
 	return out
+
+
+## Phase 3: a held support spot is dropped once the lane from the carrier closes, it falls offside, another supporter
+## stands within 7 m, or it is no longer 6-30 m from the carrier.
+const SUPPORT_HOLD := 1.5
+
+
+static func support_still_good(spot: Vector3, carrier: Vector3, goal: Vector3, theirs: Array, taken: Array) -> bool:
+	if spot == Vector3.INF:
+		return false
+	var d := Vector2(spot.x - carrier.x, spot.z - carrier.z).length()
+	if d < 6.0 or d > 30.0 or not PlayerAI.pass_lane_open(carrier, spot, theirs):
+		return false
+	if theirs.size() >= 2 and PlayerAI.is_offside(spot, goal, PlayerAI.offside_line(goal, carrier, theirs) + 0.5):
+		return false
+	for t: Vector3 in taken:
+		if Vector2(t.x - spot.x, t.z - spot.z).length() < 7.0:
+			return false
+	return true
+
+
+## Phase 3 set pieces: the restart stays "on" until the AI taker decided and the ball has travelled SET_PIECE_FLIGHT s
+## after leaving the spot (the corner runners stay in the box for the delivery), or SET_PIECE_MAX s at most.
+const SET_PIECE_FLIGHT := 2.5
+const SET_PIECE_MAX := 12.0
+## Metres of extra shooting range when chasing the game (`TeamAI.match_context` urgency 1).
+const URGENCY_RANGE := 4.0
+
+
+static func _expire_set_piece(m: MatchManager) -> void:
+	var sp: Dictionary = m.set_piece
+	if sp.is_empty():
+		return
+	if m._clock - float(sp["t"]) > SET_PIECE_MAX:
+		m.set_piece = {}
+		return
+	var spot: Vector3 = sp["spot"]
+	if not sp.has("kicked_at"):
+		if Vector2(m.ball.global_position.x - spot.x, m.ball.global_position.z - spot.z).length() > 3.0:
+			sp["kicked_at"] = m._clock
+	elif m._clock - float(sp["kicked_at"]) > SET_PIECE_FLIGHT:
+		m.set_piece = {}
+
+
+## Attacking corner: the best headers (height and jumping) go to near post / far post / penalty spot, the next to the
+## edge of the box; the full-backs and the keeper stay. Defending corner: the outfielder nearest the near post guards it
+## (markers keep their men).
+static func _corner_targets(m: MatchManager, side: String, targets: Array[Vector3], sp: Dictionary, owner: Dictionary,
+		frame: String, markers: Dictionary) -> void:
+	var spot: Vector3 = sp["spot"]
+	var side_x := signf(spot.x)
+	if sp["side"] == side:
+		var aerial := {}
+		var cands := []
+		for e in m.entries[side]:
+			var slot: int = e["slot"]
+			if slot == 0 or e == owner or FormationData.slot_position(m.sides[side]["formation"], slot) in [PlayerData.Position.LB, PlayerData.Position.RB]:
+				continue
+			var mods: AttributeModifiers = e["mods"]
+			aerial[slot] = (mods.height_m() * 2.0 + mods.detail("jumping")) if mods != null else 0.0
+			cands.append(slot)
+		var plan := TeamAI.assign_corner(TeamAI.corner_attack_spots(PitchSpace.opponent_goal(frame), side_x), aerial, cands)
+		for s in plan:
+			targets[s] = plan[s]
+		return
+	var post := TeamAI.corner_near_post(PitchSpace.own_goal(frame), side_x)
+	var best := -1
+	var best_d := INF
+	for i in range(1, targets.size()):
+		if markers.has(i):
+			continue
+		var d := Vector2(targets[i].x - post.x, targets[i].z - post.z).length()
+		if d < best_d:
+			best_d = d
+			best = i
+	if best >= 0:
+		targets[best] = post
+
+
+## Phase 3 opponent analysis: once a second, while the OTHER side has the ball in `side`'s half, `side` notes the flank
+## (in its own frame, so the count survives the change of ends). Read by `TeamAI.flank_bias`.
+static func _scout(m: MatchManager, owner_side: String, delta: float) -> void:
+	m._scout_timer += delta
+	if m._scout_timer < 1.0 or owner_side == "":
+		return
+	m._scout_timer = 0.0
+	var defending := "away" if owner_side == "home" else "home"
+	var frame := m.frame_side(defending)
+	if PitchSpace.progress_of(m.ball.global_position, frame) > 0.5:
+		return                                       # the ball is in their half
+	var f := TeamAI.flank_of(m.ball.global_position.x * PitchSpace.side_sign(frame))
+	var counts: Dictionary = m.ai_scout[defending]
+	counts[f] = int(counts.get(f, 0)) + 1
+
+
+## AI decision counters for the quality probe (`MatchManager.ai_events`).
+static func _count(m: MatchManager, key: String) -> void:
+	m.ai_events[key] = int(m.ai_events.get(key, 0)) + 1
 
 
 ## Phase 2 transitions. When the ball changes team (a loose ball keeps the last owner), the winners counter-attack
@@ -228,6 +358,7 @@ static func _track_transition(m: MatchManager, owner_side: String) -> void:
 	var goal := PitchSpace.opponent_goal(m.frame_side(owner_side))
 	if TeamAI.counter_on(m.ball.global_position, goal, m._positions(lost)):
 		m.ai_counter_until[owner_side] = m._clock + COUNTER_TIME
+		_count(m, "counter")
 
 
 ## Slots of `side` whose stamina is below EXHAUSTED: they are not sent as the second presser.

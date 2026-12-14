@@ -167,6 +167,81 @@ static func counter_on(ball: Vector3, goal: Vector3, opponents: Array) -> bool:
 	return behind <= COUNTER_MAX_BEHIND
 
 
+## Phase 3 match context: how the score and the clock (both on the scoreboard) should colour a team's play.
+##   urgency 0..1 - losing (from minute 55, rising to 1 by 85; a two-goal deficit counts 30 % more) or level late
+##                  (from 75, at most 0.4): more forward runners, shots from further out, faster forward release;
+##   caution 0..1 - winning (from minute 60, rising to 1 by 85): keep the ball, fewer runs in behind.
+## The back line is never pushed by it (no "everybody forward"): only supporters, runners and decisions change.
+static func match_context(minute: float, goal_diff: int) -> Dictionary:
+	var urgency := 0.0
+	var caution := 0.0
+	if goal_diff < 0:
+		urgency = clampf((minute - 55.0) / 30.0, 0.0, 1.0) * (1.3 if goal_diff <= -2 else 1.0)
+	elif goal_diff == 0:
+		urgency = clampf((minute - 75.0) / 15.0, 0.0, 1.0) * 0.4
+	else:
+		caution = clampf((minute - 60.0) / 25.0, 0.0, 1.0)
+	return {"urgency": clampf(urgency, 0.0, 1.0), "caution": caution}
+
+
+## Phase 3 opponent analysis (observable only: where the ball is while THEY have it in OUR half). `counts` holds
+## samples per flank of the attack seen from our goal: {"left", "centre", "right"} with x in the defending team's
+## frame (`flank_of`). Returns -1 (they attack down our left), +1 (our right) or 0. A flank counts only after
+## FLANK_MIN_SAMPLES samples (one per second) and with at least FLANK_SHARE of them — one attack is not a pattern.
+const FLANK_MIN_SAMPLES := 20
+const FLANK_SHARE := 0.5
+const FLANK_SHIFT := 3.0          # metres the whole defensive block leans towards their favourite flank
+
+
+static func flank_of(ball_x_rel: float) -> String:
+	if ball_x_rel < -10.0:
+		return "left"
+	if ball_x_rel > 10.0:
+		return "right"
+	return "centre"
+
+
+static func flank_bias(counts: Dictionary) -> int:
+	var l := int(counts.get("left", 0))
+	var c := int(counts.get("centre", 0))
+	var r := int(counts.get("right", 0))
+	var n := l + c + r
+	if n < FLANK_MIN_SAMPLES:
+		return 0
+	if float(l) / n >= FLANK_SHARE:
+		return -1
+	if float(r) / n >= FLANK_SHARE:
+		return 1
+	return 0
+
+
+## Phase 3 corners. Attacking spots (world) for a corner from the flag on side `side_x` (sign of x) at `goal`:
+## near post, far post, penalty spot (the three aerial targets) and the edge of the box (the rebound).
+## Defending: one man on the near post (1.5 m off the line), the rest are marked by `marking_targets`.
+static func corner_attack_spots(goal: Vector3, side_x: float) -> Array[Vector3]:
+	var into := -signf(goal.z)                       # from the goal line into the pitch
+	return [Vector3(goal.x + side_x * 2.5, 0.0, goal.z + into * 5.0),      # near post
+			Vector3(goal.x - side_x * 2.5, 0.0, goal.z + into * 6.5),      # far post
+			Vector3(goal.x, 0.0, goal.z + into * 11.0),                    # penalty spot
+			Vector3(goal.x, 0.0, goal.z + into * 19.0)]                    # edge of the box: rebounds
+
+
+static func corner_near_post(own_goal: Vector3, side_x: float) -> Vector3:
+	return Vector3(own_goal.x + side_x * 3.0, 0.0, own_goal.z - signf(own_goal.z) * 1.5)
+
+
+## Who goes where at an attacking corner: the best headers (height + jumping, from `aerial`: {slot: score}) take the
+## three aerial spots in order, the next one the edge of the box. Returns {slot: spot}. `candidates` excludes the taker.
+static func assign_corner(spots: Array[Vector3], aerial: Dictionary, candidates: Array) -> Dictionary:
+	var order := candidates.duplicate()
+	order.sort_custom(func(a: int, b: int) -> bool: return float(aerial.get(a, 0.0)) > float(aerial.get(b, 0.0)) or \
+			(float(aerial.get(a, 0.0)) == float(aerial.get(b, 0.0)) and a < b))
+	var out := {}
+	for i in mini(spots.size(), order.size()):
+		out[order[i]] = spots[i]
+	return out
+
+
 ## Support run: attackers push toward the ball-carrier's attacking lane.
 static func support_offset(slot_position: int, tactics: TacticsPreset) -> float:
 	var forward := slot_position in [PlayerData.Position.ST, PlayerData.Position.LW,

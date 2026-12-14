@@ -77,6 +77,6 @@ static func line(r: Dictionary) -> String:
 	return "seed %d  %s  passes %d (%.0f%% ok, probe %.0f%%, at target %.0f%%, flyby %d, dir err med %.0f p90 %.0f deg, kick %.1f m/s) %s  goals %s  shots %d on %.0f%% (frame %.0f%% %s)  offs %d  out %d (%s)  still %.1f%%  crowd %.2f / human %.2f  support %.0f%% / human %.0f%%" % [
 			int(r.get("seed", 0)), r["score"], r["passes"], r["pass_pct"], r["probe_pass_pct"], r["reached_target_pct"], r["flyby_losses"], r["dir_err_median"], r["dir_err_p90"], r["kick_speed_avg"],
 			str(r["pass_results"]), str(r["goal_sources"]), r["shots"], r["on_target_pct"], r["frame_pct"], str(r["shot_results"]), r["offsides"], r["out_samples"], r["worst_out"], r["still_pct"],
-			r["crowd"], r["human_crowd"], r["support_pct"], r["human_support_pct"]]
+			r["crowd"], r["human_crowd"], r["support_pct"], r["human_support_pct"]] + "  ai " + str(r.get("ai_events", {}))
 
 

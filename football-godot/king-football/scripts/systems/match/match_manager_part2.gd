@@ -340,6 +340,9 @@ func _update_managers(delta: float) -> void:
 			orders = orders.filter(func(o: Dictionary) -> bool: return o["type"] == "substitute" and o.get("reason", "tired") == "tired")
 		if orders.is_empty():
 			continue
+		for o in orders:
+			if o["type"] != "substitute":
+				ai_events["tactic_change"] = int(ai_events.get("tactic_change", 0)) + 1     # Phase 3 telemetry
 		var subs := ManagerAI.apply(orders, side, state, data["squad"], data["tactics"], db)
 		for o in subs:
 			_swap_player(side, o["slot"], o["in_id"])

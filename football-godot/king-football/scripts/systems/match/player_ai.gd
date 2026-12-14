@@ -132,14 +132,81 @@ static func reading(ctx: Dictionary) -> Dictionary:
 		"max_dist": float(prof.get("max_dist", 35.0)) * (0.8 + 0.4 * vision),
 		"pressure_radius": float(prof.get("pressure_radius", 4.0)) * (1.25 - 0.5 * composure),
 		"shot_select": 0.8 + 0.4 * decisions,
-		"advance_gain": ADVANCE_PASS_GAIN * (1.3 - 0.6 * decisions) * (COUNTER_GAIN_FACTOR if ctx.get("counter", false) else 1.0),
+		# Phase 3 match context: chasing the game releases the ball forward sooner, protecting a lead keeps it
+		"advance_gain": ADVANCE_PASS_GAIN * (1.3 - 0.6 * decisions) * (COUNTER_GAIN_FACTOR if ctx.get("counter", false) else 1.0)
+				* (1.0 - 0.3 * float(ctx.get("urgency", 0.0))) * (1.0 + 0.5 * float(ctx.get("caution", 0.0))),
 	}
+
+
+## Phase 3 set pieces: the taker's first decision after the whistle (`ctx.set_piece` = "corner" / "goal_kick" /
+## "free_kick"; anything else falls through to open play). Returns the command keys, or {} for open play.
+##   corner    - cross to a free team-mate in the box; nobody free -> a short corner to the nearest team-mate 6-15 m.
+##   goal_kick - short to a free team-mate within 25 m unless two opponents press inside 20 m of the ball; otherwise
+##               (or with nobody free) long, a lob to the most advanced team-mate within 55 m.
+##   free_kick - direct shot from within FK_SHOT_RANGE m and a central angle (|x - goal| < FK_SHOT_WIDTH); else open play.
+const CORNER_WAIT := 2.5            # s after the restart the corner taker waits for a free man in the box
+const FK_SHOT_RANGE := 27.0
+const FK_SHOT_WIDTH := 14.0
+const GK_SHORT_RANGE := 25.0
+const GK_PRESS_RADIUS := 20.0
+const GK_LONG_RANGE := 55.0
+
+
+static func set_piece_decision(ctx: Dictionary) -> Dictionary:
+	var pos: Vector3 = ctx["pos"]
+	var goal: Vector3 = ctx["goal"]
+	var opponents: Array = ctx.get("opponents", [])
+	match str(ctx.get("set_piece", "")):
+		"corner":
+			var c := cross_target(ctx)
+			if c != Vector3.INF:
+				return {"move": _dir(pos, c), "action": &"lob_pass", "kick_dist": _flat(c - pos).length(), "target_pos": c, "set_piece": "corner_cross"}
+			if float(ctx.get("set_piece_age", INF)) < CORNER_WAIT:
+				return {"move": Vector3.ZERO, "action": &"", "sprint": false}      # the runners are still on their way
+			var near := Vector3.INF
+			for t: Vector3 in ctx.get("teammates", []):
+				var d := _flat(t - pos).length()
+				if d >= 6.0 and d <= 15.0 and (near == Vector3.INF or d < _flat(near - pos).length()):
+					near = t
+			if near != Vector3.INF:
+				return {"move": _dir(pos, near), "action": &"pass", "kick_dist": _flat(near - pos).length(), "target_pos": near, "set_piece": "short_corner"}
+		"goal_kick":
+			var pressing := 0
+			for o: Vector3 in opponents:
+				if _flat(o - pos).length() < GK_PRESS_RADIUS:
+					pressing += 1
+			if pressing < 2:
+				var c2 := ctx.duplicate()
+				var p: Dictionary = (ctx.get("profile", {}) as Dictionary).duplicate()
+				p["min_progress"] = -10.0
+				p["max_dist"] = GK_SHORT_RANGE
+				c2["profile"] = p
+				var s := _best_pass_target(c2)
+				if s != Vector3.INF:
+					return {"move": _dir(pos, s), "action": &"pass", "kick_dist": _flat(s - pos).length(), "target_pos": s, "set_piece": "goal_kick_short"}
+			var far := Vector3.INF
+			for t: Vector3 in ctx.get("teammates", []):
+				var d := _flat(t - pos).length()
+				if d <= GK_LONG_RANGE and d >= 20.0 and (far == Vector3.INF or _flat(goal - t).length() < _flat(goal - far).length()):
+					far = t
+			if far != Vector3.INF:
+				return {"move": _dir(pos, far), "action": &"lob_pass", "kick_dist": _flat(far - pos).length(), "target_pos": far, "set_piece": "goal_kick_long"}
+		"free_kick":
+			if _flat(goal - pos).length() <= FK_SHOT_RANGE and absf(pos.x - goal.x) < FK_SHOT_WIDTH:
+				return {"move": _dir(pos, shot_target(goal, ctx.get("opp_keeper", Vector3.INF))), "action": &"shoot",
+						"kick_dist": _flat(goal - pos).length(), "set_piece": "free_kick_shot"}
+	return {}
 
 
 const COUNTER_GAIN_FACTOR := 0.6
 
 
 static func _with_ball(ctx: Dictionary, out: Dictionary) -> Dictionary:
+	if str(ctx.get("set_piece", "")) != "":
+		var sp := set_piece_decision(ctx)
+		if not sp.is_empty():
+			out.merge(sp, true)
+			return out
 	var rd := reading(ctx)
 	if rd["max_dist"] != float((ctx.get("profile", {}) as Dictionary).get("max_dist", 35.0)):
 		ctx = ctx.duplicate()
