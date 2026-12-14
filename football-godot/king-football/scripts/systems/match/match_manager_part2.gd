@@ -334,7 +334,10 @@ func _update_managers(delta: float) -> void:
 	_manager_timer = 0.0
 	for side in ["home", "away"]:
 		var data: Dictionary = sides[side]
-		var orders := ManagerAI.decide(state, side, data["squad"], data["tactics"], db, _manager_difficulty(side))
+		var orders := ManagerAI.decide(state, side, data["squad"], data["tactics"], db, _manager_difficulty(side), ai_manager_memory[side])
+		if side == setup.human_side:
+			# Phase 2: the human's tactics stay his; only the existing tired-player substitutions are automatic.
+			orders = orders.filter(func(o: Dictionary) -> bool: return o["type"] == "substitute" and o.get("reason", "tired") == "tired")
 		if orders.is_empty():
 			continue
 		var subs := ManagerAI.apply(orders, side, state, data["squad"], data["tactics"], db)

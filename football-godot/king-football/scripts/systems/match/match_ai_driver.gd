@@ -12,6 +12,7 @@ static func update(m: MatchManager, delta: float) -> void:
 	var owner := m._owner_entry()
 	var owner_side: String = owner.get("side", "")
 	_expire_incoming(m, owner)
+	_track_transition(m, owner_side)
 	for side in ["home", "away"]:
 		var other := "away" if side == "home" else "home"
 		var data: Dictionary = m.sides[side]
@@ -21,26 +22,40 @@ static func update(m: MatchManager, delta: float) -> void:
 		var has_ball_team: bool = owner_side == side
 		var frame := m.frame_side(side)
 		var targets := TeamAI.formation_targets(frame, data["formation"], tactics, m.ball.global_position, has_ball_team)
+		var countering: bool = has_ball_team and m._clock < float(m.ai_counter_until[side])
+		var counterpress: bool = not has_ball_team and m._clock < float(m.ai_counterpress_until[side])
 		# Phase M4: only a side WITHOUT the ball sends players at it. Before, the closest team-mate of the carrier also
 		# "chased" the ball and ran into his own carrier.
 		var chasers: Array[int] = []
+		var cover := -1
 		if not has_ball_team:
 			chasers = TeamAI.pressers(mine, m.ball.global_position, frame, tactics,
-					AIDifficulty.press_distance_bonus(m.setup.difficulty))
+					AIDifficulty.press_distance_bonus(m.setup.difficulty), counterpress, _exhausted_slots(m, side))
+			# Phase 2: outside a counter-press the second man gives supporting pressure goal-side instead of chasing
+			# the same ball as the first (two players on one carrier left the space behind them open).
+			if chasers.size() >= 2 and not counterpress:
+				cover = chasers[1]
+				chasers.resize(1)
 		var markers: Dictionary = {}
 		if not has_ball_team:
 			# Nov 2026: a compact block that slides with the ball, a flat back line, man marking near the own goal
 			TeamAI.defensive_shape(targets, data["formation"], frame, m.ball.global_position)
-			markers = TeamAI.marking_targets(mine, targets, theirs, frame, m.ball.global_position, chasers)
+			var busy: Array[int] = chasers.duplicate()
+			if cover >= 0:
+				busy.append(cover)
+			markers = TeamAI.marking_targets(mine, targets, theirs, frame, m.ball.global_position, busy)
 			for s in markers:
 				targets[s] = markers[s]
+			if cover >= 0:
+				targets[cover] = TeamAI.cover_spot(m.ball.global_position, PitchSpace.own_goal(frame))
+		_keeper_one_on_one(m, side, other, owner, frame)
 		var goal_here := PitchSpace.opponent_goal(frame)
 		if has_ball_team:
 			var line := PlayerAI.offside_line(goal_here, m.ball.global_position, theirs)
 			_hold_the_line(targets, goal_here, line, _early_runners(m, side, targets, goal_here, line, delta))
 		var supporters: Dictionary = {}
 		if has_ball_team:
-			supporters = _support_spots(m, side, owner, targets, theirs, frame)
+			supporters = _support_spots(m, side, owner, targets, theirs, frame, countering)
 		var aerial := _aerial_players(m, side)
 		for e in m.entries[side]:
 			var ai: AIIntent = e["ai"]
@@ -72,10 +87,16 @@ static func update(m: MatchManager, delta: float) -> void:
 					"profile": AIDifficulty.apply(tactics.pass_profile(), m.setup.difficulty),
 					"shoot_range": tactics.shoot_range() + AIDifficulty.shoot_range_bonus(m.setup.difficulty),
 					"opp_keeper": theirs[0] if not theirs.is_empty() else Vector3.INF, "time": m._clock, "slot": slot,
-					"offside_mistake": m._rng.randf() < OFFSIDE_MISTAKE})
+					"offside_mistake": m._rng.randf() < OFFSIDE_MISTAKE, "counter": countering})
 				e["intent"] = intent_name(slot == 0, is_owner, (slot in chasers) and not is_owner, has_ball_team, e["cmd"])
 				if markers.has(slot) and not is_owner and not (slot in chasers):
 					e["intent"] = "MARK"
+				if slot == cover:
+					e["intent"] = "COVER"
+				elif counterpress and slot in chasers and not is_owner:
+					e["intent"] = "COUNTER_PRESS"
+				if countering and is_owner:
+					e["intent"] = "COUNTER_" + str(e["intent"])
 				if is_owner and m.advanced != null:
 					_advanced_carrier(m, e, pos, theirs, frame)
 				if supporters.has(slot) and e["cmd"]["action"] == &"":
@@ -150,10 +171,15 @@ static func _early_runners(m: MatchManager, side: String, targets: Array[Vector3
 
 ## Phase M4: the SUPPORT_PLAYERS outfielders of the side in possession closest to the ball (not the carrier, not the
 ## keeper) each get an open spot to offer a pass ({slot: Vector3}); the rest keep the shape.
+## Phase 2 roles: the SHORT_SUPPORT nearest offer the safe short option, the others make a forward run (between the
+## lines / in behind, onside: `TeamAI.support_spot(..., forward = true)`). On a counter only one stays short.
+## How many supporters a team finds is a decision-quality matter: `AIDifficulty.support_players`.
 const SUPPORT_PLAYERS := 4
+const SHORT_SUPPORT := 2
 
 
-static func _support_spots(m: MatchManager, side: String, owner: Dictionary, targets: Array[Vector3], theirs: Array[Vector3], frame: String) -> Dictionary:
+static func _support_spots(m: MatchManager, side: String, owner: Dictionary, targets: Array[Vector3], theirs: Array[Vector3], frame: String,
+		countering := false) -> Dictionary:
 	var out := {}
 	if owner.is_empty():
 		return out
@@ -167,13 +193,85 @@ static func _support_spots(m: MatchManager, side: String, owner: Dictionary, tar
 		cands.append([Vector2(p.x - carrier.x, p.z - carrier.z).length(), int(e["slot"])])
 	cands.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	var taken: Array = []
-	for c in cands.slice(0, SUPPORT_PLAYERS):
+	var short := 1 if countering else SHORT_SUPPORT
+	var i := 0
+	for c in cands.slice(0, AIDifficulty.support_players(m.setup.difficulty)):
 		var slot: int = c[1]
-		var spot := TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken)
+		var forward := i >= short
+		i += 1
+		var spot := TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken, forward)
+		if spot == Vector3.INF and forward:
+			spot = TeamAI.support_spot(carrier, goal, targets[slot], theirs, taken)     # nothing open ahead: a short option
 		if spot != Vector3.INF:
 			out[slot] = spot
 			taken.append(spot)
 	return out
+
+
+## Phase 2 transitions. When the ball changes team (a loose ball keeps the last owner), the winners counter-attack
+## for COUNTER_TIME s if `TeamAI.counter_on` sees space, and the losers counter-press for COUNTERPRESS_TIME s.
+## Easy teams do neither (less advanced tactical reading).
+const COUNTER_TIME := 6.0
+const COUNTERPRESS_TIME := 3.0
+
+
+static func _track_transition(m: MatchManager, owner_side: String) -> void:
+	if owner_side == "" or owner_side == m.ai_last_owner_side:
+		return
+	var lost := m.ai_last_owner_side
+	m.ai_last_owner_side = owner_side
+	m.ai_counter_until[owner_side] = -1.0
+	if lost == "" or m.setup.difficulty <= AIDifficulty.EASY or m.state.phase != MatchState.Phase.PLAYING:
+		return                                       # kick-off / restart, or an easy team
+	m.ai_counterpress_until[lost] = m._clock + COUNTERPRESS_TIME
+	m.ai_counterpress_until[owner_side] = -1.0
+	var goal := PitchSpace.opponent_goal(m.frame_side(owner_side))
+	if TeamAI.counter_on(m.ball.global_position, goal, m._positions(lost)):
+		m.ai_counter_until[owner_side] = m._clock + COUNTER_TIME
+
+
+## Slots of `side` whose stamina is below EXHAUSTED: they are not sent as the second presser.
+const EXHAUSTED := 30.0
+
+
+static func _exhausted_slots(m: MatchManager, side: String) -> Array:
+	var out := []
+	for e in m.entries[side]:
+		if float(m.state.stamina.get(e["player_id"], 100.0)) < EXHAUSTED:
+			out.append(int(e["slot"]))
+	return out
+
+
+## Phase 2: tells the defending keeper (`TeamGoalkeeper.one_on_one`) when an opponent carries the ball at his goal
+## (inside ONE_ON_ONE_RANGE m) with no outfield defender goal-side of the ball within 2.5 m of the line ball-goal.
+const ONE_ON_ONE_RANGE := 18.0
+
+
+static func _keeper_one_on_one(m: MatchManager, side: String, other: String, owner: Dictionary, frame: String) -> void:
+	var keeper: TeamGoalkeeper = null
+	for e in m.entries[side]:
+		if int(e["slot"]) == 0 and e["node"] is TeamGoalkeeper:
+			keeper = e["node"]
+	if keeper == null:
+		return
+	keeper.one_on_one = false
+	if owner.is_empty() or owner["side"] != other:
+		return
+	var own := PitchSpace.own_goal(frame)
+	var ball := m.ball.global_position
+	var dist := Vector2(own.x - ball.x, own.z - ball.z).length()
+	if dist > ONE_ON_ONE_RANGE:
+		return
+	var dir := Vector3(own.x - ball.x, 0.0, own.z - ball.z).normalized()
+	for e in m.entries[side]:
+		if int(e["slot"]) == 0:
+			continue
+		var rel := (e["node"] as Node3D).global_position - ball
+		rel.y = 0.0
+		var along := rel.dot(dir)
+		if along > 0.0 and along < dist and absf(rel.x * dir.z - rel.z * dir.x) < 2.5:
+			return                                   # a defender is in the way
+	keeper.one_on_one = true
 
 
 ## Readable name of what an AI player is doing (debug view F9, bug reports F8).

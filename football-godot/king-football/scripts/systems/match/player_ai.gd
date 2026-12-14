@@ -111,13 +111,46 @@ static func _keeper(ctx: Dictionary, out: Dictionary) -> Dictionary:
 	return out
 
 
+## Phase 2 (team intelligence): the carrier's MENTAL ratings shape how he reads the game, never the execution (power,
+## accuracy and speed stay with the physics and `AttributeModifiers`). Every factor is exactly 1.0 at rating 50, so a
+## player without ratings decides as before.
+##   vision    - how far he looks for a pass (max_dist x 0.8 .. 1.2)
+##   composure - how close an opponent must be before he feels pressed (pressure_radius x 1.25 .. 0.75)
+##   decisions - how good a chance he waits for (shot threshold x 0.8 .. 1.2) and how early he releases a forward pass
+## A counter-attack (`ctx.counter`, set by `MatchAIDriver` after a turnover with space) releases the ball forward sooner.
+static func reading(ctx: Dictionary) -> Dictionary:
+	var attrs: AttributeModifiers = ctx.get("attributes")
+	var vision := 0.5
+	var composure := 0.5
+	var decisions := 0.5
+	if attrs != null and attrs.data != null:
+		vision = attrs.detail("vision")
+		composure = attrs.detail("composure")
+		decisions = attrs.detail("decisions")
+	var prof: Dictionary = ctx.get("profile", {})
+	return {
+		"max_dist": float(prof.get("max_dist", 35.0)) * (0.8 + 0.4 * vision),
+		"pressure_radius": float(prof.get("pressure_radius", 4.0)) * (1.25 - 0.5 * composure),
+		"shot_select": 0.8 + 0.4 * decisions,
+		"advance_gain": ADVANCE_PASS_GAIN * (1.3 - 0.6 * decisions) * (COUNTER_GAIN_FACTOR if ctx.get("counter", false) else 1.0),
+	}
+
+
+const COUNTER_GAIN_FACTOR := 0.6
+
+
 static func _with_ball(ctx: Dictionary, out: Dictionary) -> Dictionary:
+	var rd := reading(ctx)
+	if rd["max_dist"] != float((ctx.get("profile", {}) as Dictionary).get("max_dist", 35.0)):
+		ctx = ctx.duplicate()
+		var p: Dictionary = (ctx.get("profile", {}) as Dictionary).duplicate()
+		p["max_dist"] = rd["max_dist"]
+		ctx["profile"] = p
 	var pos: Vector3 = ctx["pos"]
 	var goal: Vector3 = ctx["goal"]
 	var to_goal := _flat(goal - pos).length()
 	var range_limit: float = ctx.get("shoot_range", SHOOT_RANGE)
-	var prof: Dictionary = ctx.get("profile", {})
-	var pressure_radius: float = float(prof.get("pressure_radius", 4.0))
+	var pressure_radius: float = rd["pressure_radius"]
 	var pressured := false
 	for o in ctx.get("opponents", []):
 		if _flat(o - pos).length() < pressure_radius:
@@ -136,7 +169,7 @@ static func _with_ball(ctx: Dictionary, out: Dictionary) -> Dictionary:
 	# tactic (a longer shooting range lowers it). Before, everything within 24 m (31 m with an open lane) was shot at:
 	# 15-29 shots and 3-6 goals in every 5-minute match.
 	var xg := expected_goal(pos, goal, ctx.get("opponents", []))
-	var threshold := shot_threshold(range_limit) * (BOX_SHOT_FACTOR if to_goal <= BOX_SHOT_RANGE else 1.0)
+	var threshold := shot_threshold(range_limit) * (BOX_SHOT_FACTOR if to_goal <= BOX_SHOT_RANGE else 1.0) * float(rd["shot_select"])
 	if to_goal <= range_limit * LONG_SHOT_FACTOR and xg >= threshold:
 		out["move"] = _dir(pos, shot_target(goal, ctx.get("opp_keeper", Vector3.INF)))
 		out["action"] = &"shoot"
@@ -148,7 +181,7 @@ static func _with_ball(ctx: Dictionary, out: Dictionary) -> Dictionary:
 	# the ball even when the carrier is free — before, he ran until somebody closed him down.
 	if not pressured and not blocked:
 		var ahead := _best_pass_target(ctx)
-		if ahead != Vector3.INF and _flat(goal - pos).length() - _flat(goal - ahead).length() >= ADVANCE_PASS_GAIN:
+		if ahead != Vector3.INF and _flat(goal - pos).length() - _flat(goal - ahead).length() >= float(rd["advance_gain"]):
 			ahead = lead_point(pos, ahead, goal, ctx.get("opponents", []))
 			out["move"] = _dir(pos, ahead)
 			out["action"] = &"pass"

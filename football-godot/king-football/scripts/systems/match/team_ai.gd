@@ -54,8 +54,10 @@ static func chaser_index(positions: Array[Vector3], ball_world: Vector3, side: S
 
 ## Players that should apply pressing: chaser plus the next closest when
 ## pressing is high (≥ 70) and the ball is within `press_distance`.
+## Phase 2: `force_second` (counter-press right after losing the ball) sends the second man whatever the tactic;
+## `exclude` (exhausted players) are never picked as the second man.
 static func pressers(positions: Array[Vector3], ball_world: Vector3, side: String,
-		tactics: TacticsPreset, press_distance_bonus: float = 0.0) -> Array[int]:
+		tactics: TacticsPreset, press_distance_bonus: float = 0.0, force_second := false, exclude: Array = []) -> Array[int]:
 	var out: Array[int] = []
 	var first := chaser_index(positions, ball_world, side)
 	if first < 0:
@@ -64,11 +66,11 @@ static func pressers(positions: Array[Vector3], ball_world: Vector3, side: Strin
 	# Phase M5: near the own goal (DANGER_ZONE m) a second man always goes too — attackers walked into the box and shot
 	# from 5-12 m with nobody but the first presser on them.
 	var near_goal := Vector2(ball_world.x - PitchSpace.own_goal(side).x, ball_world.z - PitchSpace.own_goal(side).z).length() <= DANGER_ZONE
-	if tactics.pressing >= 70 or near_goal:
+	if tactics.pressing >= 70 or near_goal or force_second:
 		var second := -1
 		var best := INF
 		for i in positions.size():
-			if i == first or i == 0:
+			if i == first or i == 0 or i in exclude:
 				continue
 			var d := Vector2(positions[i].x - ball_world.x, positions[i].z - ball_world.z).length()
 			if d < best and (d <= tactics.press_distance() + press_distance_bonus or near_goal):
@@ -88,7 +90,15 @@ const SUPPORT_RINGS: Array[float] = [11.0, 16.0, 22.0]
 const SUPPORT_ANGLES: Array[float] = [0.0, 20.0, -20.0, 40.0, -40.0, 60.0, -60.0, 75.0, -75.0]
 
 
-static func support_spot(carrier: Vector3, goal: Vector3, home: Vector3, opponents: Array, taken: Array) -> Vector3:
+## Phase 2 roles: a `forward` supporter (the run ahead: between the lines or in behind, still onside) looks only at
+## FORWARD_RINGS within +-FORWARD_ANGLE of straight ahead and only at spots at least FORWARD_MIN_GAIN m nearer the goal;
+## a short supporter uses the full ring set (the safe option, square or diagonal).
+const FORWARD_RINGS: Array[float] = [16.0, 22.0, 28.0]
+const FORWARD_ANGLE := 45.0
+const FORWARD_MIN_GAIN := 6.0
+
+
+static func support_spot(carrier: Vector3, goal: Vector3, home: Vector3, opponents: Array, taken: Array, forward := false) -> Vector3:
 	var line := PlayerAI.offside_line(goal, carrier, opponents) if opponents.size() >= 2 else 0.0
 	var fwd := Vector3(goal.x - carrier.x, 0.0, goal.z - carrier.z)
 	if fwd.length() < 0.1:
@@ -96,8 +106,10 @@ static func support_spot(carrier: Vector3, goal: Vector3, home: Vector3, opponen
 	fwd = fwd.normalized()
 	var best := Vector3.INF
 	var best_score := -INF
-	for r in SUPPORT_RINGS:
+	for r in (FORWARD_RINGS if forward else SUPPORT_RINGS):
 		for a in SUPPORT_ANGLES:
+			if forward and absf(a) > FORWARD_ANGLE:
+				continue
 			var spot := carrier + fwd.rotated(Vector3.UP, deg_to_rad(a)) * r
 			spot.x = clampf(spot.x, -PitchSpace.HALF_WIDTH + 2.0, PitchSpace.HALF_WIDTH - 2.0)
 			spot.z = clampf(spot.z, -PitchSpace.HALF_LENGTH + 3.0, PitchSpace.HALF_LENGTH - 3.0)
@@ -115,12 +127,44 @@ static func support_spot(carrier: Vector3, goal: Vector3, home: Vector3, opponen
 			for o: Vector3 in opponents:
 				space = minf(space, Vector2(o.x - spot.x, o.z - spot.z).length())
 			var gain := Vector2(goal.x - carrier.x, goal.z - carrier.z).length() - Vector2(goal.x - spot.x, goal.z - spot.z).length()
+			if forward and gain < FORWARD_MIN_GAIN:
+				continue
 			var leave := Vector2(home.x - spot.x, home.z - spot.z).length()
 			var score := space * 1.0 + gain * 0.7 - leave * 0.2 + (3.0 if PlayerAI.pass_lane_open(carrier, spot, opponents) else -6.0)
 			if score > best_score:
 				best_score = score
 				best = spot
 	return best
+
+
+## Phase 2 second defender: instead of a second man chasing the same ball he takes the supporting-pressure spot,
+## COVER_DEPTH m goal-side of the ball — he blocks the way to goal and is ready if the first presser is beaten.
+const COVER_DEPTH := 4.0
+
+
+static func cover_spot(ball: Vector3, own_goal: Vector3) -> Vector3:
+	var to_goal := Vector3(own_goal.x - ball.x, 0.0, own_goal.z - ball.z)
+	var spot := ball + to_goal.normalized() * minf(COVER_DEPTH, to_goal.length() * 0.5)
+	spot.y = 0.0
+	return spot
+
+
+## Phase 2 transition: is there space to counter after winning the ball at `ball`? True when at most
+## COUNTER_MAX_BEHIND opponent outfielders are goal-side of the ball (between it and the goal we attack): the
+## opponents were committed forward. `opponents[0]` is their keeper and is skipped.
+const COUNTER_MAX_BEHIND := 5
+
+
+static func counter_on(ball: Vector3, goal: Vector3, opponents: Array) -> bool:
+	var ball_d := Vector2(goal.x - ball.x, goal.z - ball.z).length()
+	if ball_d < 30.0:
+		return false                                     # already near their goal: normal final-third play
+	var behind := 0
+	for i in range(1, opponents.size()):
+		var o: Vector3 = opponents[i]
+		if Vector2(goal.x - o.x, goal.z - o.z).length() < ball_d:
+			behind += 1
+	return behind <= COUNTER_MAX_BEHIND
 
 
 ## Support run: attackers push toward the ball-carrier's attacking lane.

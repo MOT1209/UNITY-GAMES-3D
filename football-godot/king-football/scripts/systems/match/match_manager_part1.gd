@@ -125,6 +125,12 @@ var _pause_left: float = 0.5
 var _needs_reset: bool = true
 var _half_handled: bool = false
 var _manager_timer: float = 0.0
+## Phase 2 team intelligence (MatchAIDriver / ManagerAI): the side that had the ball last, until when (match clock)
+## each side counter-attacks / counter-presses, and each AI manager's memory (cooldown, what it changed).
+var ai_last_owner_side := ""
+var ai_counter_until := {"home": -1.0, "away": -1.0}
+var ai_counterpress_until := {"home": -1.0, "away": -1.0}
+var ai_manager_memory := {"home": {}, "away": {}}
 var _heat_timer: float = 0.0
 var _finished_emitted: bool = false
 var _clock: float = 0.0
