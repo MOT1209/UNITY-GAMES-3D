@@ -199,7 +199,7 @@ static func _early_runners(m: MatchManager, side: String, targets: Array[Vector3
 ## lines / in behind, onside: `TeamAI.support_spot(..., forward = true)`). On a counter only one stays short.
 ## How many supporters a team finds is a decision-quality matter: `AIDifficulty.support_players`.
 const SUPPORT_PLAYERS := 4
-const SHORT_SUPPORT := 2
+const SHORT_SUPPORT := 3            # was 2: two forward runners left the carrier short of options (passes 120+ -> 104)
 
 
 static func _support_spots(m: MatchManager, side: String, owner: Dictionary, targets: Array[Vector3], theirs: Array[Vector3], frame: String,

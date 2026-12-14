@@ -73,7 +73,7 @@ func _test_reading() -> void:
 ## An opponent 3.4 m to the side, the only team-mate 10 m behind: the calm carrier keeps going forward, the nervous
 ## one feels pressed and plays it back.
 func _test_composure_decision() -> void:
-	var base := {"pos": Vector3(0, 0, 10), "teammates": [Vector3(0, 0, 18)], "opponents": [Vector3(3.4, 0, 10)]}
+	var base := {"pos": Vector3(0, 0, 10), "teammates": [Vector3(0, 0, 18)], "opponents": [Vector3(3.8, 0, 10)]}
 	var calm := _ctx(base.merged({"attributes": _mods(50, 90, 50)}))
 	var nervous := _ctx(base.merged({"attributes": _mods(50, 20, 50)}))
 	var c := PlayerAI.decide(calm)
