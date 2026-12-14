@@ -27,6 +27,7 @@ func _ready() -> void:
 	app.start_career("club_desert_kings")
 	_test_facilities()
 	_test_staff()
+	_test_ai_facilities_in_career()
 	await _test_weekly_and_effects()
 	await _test_ui()
 	app.switch_world(saved_pack)
@@ -72,13 +73,44 @@ func _test_facilities() -> void:
 	_check(back.level("clinic") == 2, "facilities are saved")
 	_check(Facilities.from_dict({"levels": {"clinic": 99, "bogus": 3}}).level("clinic") == 5, "damaged data is clamped")
 	var ai_f := Facilities.new()
-	var ai_l := FinanceLedger.new("ai", 50_000_000, 0, 0)
+	var ai_l := FinanceLedger.new("ai", 0, 0, 0)
+	ai_l.record("competition_reward", 50_000_000, "profit", 1)       # AI clubs invest only surplus above the opening balance
+	var flat := FinanceLedger.new("ai_flat", 50_000_000, 0, 0)
+	var any_flat := false
+	for i in 12:
+		any_flat = any_flat or Facilities.ai_develop(Facilities.new(), flat, 1, i) != ""
+	_check(not any_flat and flat.balance == 50_000_000, "an AI club without surplus over its opening balance does not invest")
 	var started := ""
 	for i in 12:
 		started = Facilities.ai_develop(ai_f, ai_l, 1, i)
 		if started != "":
 			break
 	_check(started != "" and ai_l.balance < 50_000_000, "an AI club develops its facilities with the same costs")
+
+
+## Phase 4: AI clubs invest in and pay upkeep on facilities inside the career week (money sink against balance inflation).
+func _test_ai_facilities_in_career() -> void:
+	var c: CareerState = app.career
+	var ai_id := ""
+	for k in c.ledgers:
+		if k != c.club_id:
+			ai_id = str(k)
+			break
+	var l: FinanceLedger = c.ledgers[ai_id]
+	l.record("competition_reward", 40_000_000, "test grant", c.week)
+	var before := l.balance
+	for i in 8:
+		c._ai_facilities_week()
+	var f: Facilities = c.ai_facilities.get(ai_id)
+	var invested := f != null and (not f.queue.is_empty() or Facilities.KINDS.any(func(k: String) -> bool: return f.level(k) > 1))
+	_check(invested and l.balance < before and l.is_consistent(), "a rich AI club invests in its facilities in the career week")
+	_check(not c.ai_facilities.has(c.club_id), "the user's club is not run as an AI club")
+	var back := CareerState.from_dict(c.db, JSON.parse_string(JSON.stringify(c.to_dict())))
+	var bf: Facilities = back.ai_facilities.get(ai_id)
+	_check(bf != null and bf.to_dict() == f.to_dict(), "AI facilities survive save / load")
+	var old_save := c.to_dict()
+	old_save.erase("ai_facilities")
+	_check(CareerState.from_dict(c.db, JSON.parse_string(JSON.stringify(old_save))).ai_facilities.is_empty(), "a save from before Phase 4 loads with level-1 AI facilities")
 
 
 func _test_staff() -> void:

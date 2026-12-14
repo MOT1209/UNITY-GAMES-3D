@@ -100,7 +100,9 @@ static func ai_develop(f: Facilities, ledger: FinanceLedger, week: int, seed_val
 	if not f.queue.is_empty():
 		return ""
 	var kind: String = KINDS[abs(seed_value) % KINDS.size()]
-	if level_ok(f, kind) and cost_of(f.level(kind) + 1) < int(float(maxi(ledger.balance, 0)) * 0.15):
+	var cost := cost_of(f.level(kind) + 1)
+	# invest only surplus: the club stays above its career-start balance (else the fictional world's clubs drained to 0.4x)
+	if level_ok(f, kind) and cost < int(float(maxi(ledger.balance, 0)) * 0.15) and ledger.balance - cost >= ledger.opening_balance:
 		return kind if f.upgrade(ledger, kind, week, 100, true) == "" else ""
 	return ""
 

@@ -85,6 +85,7 @@ var world := WorldLife.new()            # C5
 var progress := ManagerProgress.new()    # C8
 var economy := Economy.new()            # C7
 var facilities := Facilities.new()      # C2.5
+var ai_facilities: Dictionary = {}      # AI club id -> Facilities: same upgrade rule, costs and upkeep as the user's club (money sink, P4)
 var staff := StaffTeam.new()            # C2.6
 var development := DevelopmentState.new()   # KING Player Development System: coaching staff, plans, history (saved under "development")
 var board := BoardRelations.new()        # C2.3 / C2.4 meetings and promises
@@ -376,6 +377,9 @@ func take_job(new_club_id: String) -> String:
 		return "the manager already has a club"
 	if not job_offers().any(func(o: Dictionary) -> bool: return o["club_id"] == new_club_id):
 		return "club '%s' has not offered a job" % new_club_id
+	ai_facilities[club_id] = facilities             # facilities belong to the club, not to the manager
+	facilities = ai_facilities.get(new_club_id, Facilities.new())
+	ai_facilities.erase(new_club_id)
 	club_id = new_club_id
 	market.sync_clock(season, week, club_id, world_stats)
 	manager.unemployed = false
