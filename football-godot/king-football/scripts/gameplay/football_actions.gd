@@ -372,13 +372,13 @@ func _execute_pass(power: float, charge_ratio: float) -> void:
 		var target := aim_assist.pass_target(_aim_origin(), _input_to_world_dir(stick) if stick != Vector2.ZERO else Vector3.ZERO)
 		if not target.is_empty():
 			last_pass_target = target["pos"]
-			aim = _flat_dir_to(target["pos"])
+			aim = _assisted_aim(target["pos"], config.pass_direction_adjustment)
 			var dist := Vector2(last_pass_target.x - _aim_origin().x, last_pass_target.z - _aim_origin().z).length()
 			power = clampf(assisted_pass_power(dist) * (1.0 + 0.35 * charge_ratio), config.min_pass_power, config.max_pass_power)
 	if attribute_modifiers != null:
 		power *= attribute_modifiers.pass_power_multiplier()
 	var applied := _pass_system.execute_pass(get_tracked_ball(),
-			_with_error(aim, attribute_modifiers.pass_error_degrees() if attribute_modifiers != null else 0.0),
+			_with_error(aim, pass_error_for(aim)),
 			power, ball_detector.get_direction_to_ball(), config)
 	if applied < 0.0:
 		return
@@ -446,11 +446,12 @@ func _strike_shot(power: float, charge_ratio: float, technique: StringName) -> v
 	if mods != null:
 		power *= mods.shot_power_multiplier()
 	power *= float(prof["power"]) * float(ce["power"]) * (0.85 + 0.15 * foot_q)
+	var aim := get_kick_direction()
 	var spread := shot_spread_degrees(charge_ratio) * float(prof["error"]) * float(ce["error"]) / pow(foot_q, 1.5)
 	if _player != null and _player.is_off_balance():
 		spread *= 1.4
+	spread *= motion_error_mult(aim)                    # shooting on the run / across the body is harder
 	var lift := lerpf(config.min_shot_lift, config.max_shot_lift, charge_ratio) * float(prof["lift"]) + float(ce["lift_add"])
-	var aim := get_kick_direction()
 	var spin := 0.0
 	if technique == ShotTechnique.CHIP:
 		var dist := _goal_distance()
@@ -533,9 +534,7 @@ func _track_bounce() -> void:
 func shot_spread_degrees(charge_ratio: float) -> float:
 	var deg := config.shot_base_error + (attribute_modifiers.shot_error_degrees() if attribute_modifiers != null else 0.0)
 	deg *= 1.0 + config.shot_charge_error * clampf(charge_ratio, 0.0, 1.0)
-	if aim_assist != null and _player != null and is_instance_valid(_player):
-		var q := aim_assist.pressure_quality(_player.global_position)          # 1.0 free .. 0.8 tightly marked
-		deg *= 1.0 + config.shot_pressure_error * (1.0 - q) / 0.2
+	deg *= 1.0 + config.shot_pressure_error * (1.0 - pressure_quality()) / 0.2    # every shooter, AI included
 	return deg
 
 
@@ -577,9 +576,9 @@ func _execute_through(power: float, charge_ratio: float) -> void:
 	if aim_assist != null:
 		var target := aim_assist.through_target(_aim_origin(), aim)
 		if target != Vector3.INF:
-			aim = _flat_dir_to(target)
+			aim = _assisted_aim(target, config.pass_direction_adjustment)
 	var applied := _pass_system.execute_pass(get_tracked_ball(),
-			_with_error(aim, attribute_modifiers.pass_error_degrees() if attribute_modifiers != null else 0.0),
+			_with_error(aim, pass_error_for(aim)),
 			power, ball_detector.get_direction_to_ball(), config)
 	if applied < 0.0:
 		return
@@ -601,9 +600,9 @@ func _execute_cross(power: float, charge_ratio: float) -> void:
 	if aim_assist != null:
 		var target := aim_assist.cross_target_for(_aim_origin())
 		if target != Vector3.INF:
-			aim = _flat_dir_to(target)
+			aim = _assisted_aim(target, config.lob_direction_adjustment)
 	var applied := _lob_system.execute_lob(get_tracked_ball(),
-			_with_error(aim, attribute_modifiers.pass_error_degrees() if attribute_modifiers != null else 0.0),
+			_with_error(aim, pass_error_for(aim)),
 			power, ball_detector.get_direction_to_ball())
 	if applied < 0.0:
 		return
@@ -617,6 +616,15 @@ func _aim_origin() -> Vector3:
 	if _player != null and is_instance_valid(_player):
 		return _player.global_position
 	return global_position
+
+
+## Aim at an assist target, pre-compensated for the kick's blend toward the ball (`*_direction_adjustment`) with the
+## same rule the AI uses (`PlayerAI.compensated_aim`). Without it a human pass to a mate 45 degrees off the ball line
+## left about 16 degrees wide (5 m at 20 m), while the AI's identical pass was on target.
+func _assisted_aim(target: Vector3, adjustment: float) -> Vector3:
+	var want := _flat_dir_to(target)
+	var aim := PlayerAI.compensated_aim(want, ball_detector.get_direction_to_ball(), adjustment)
+	return aim if aim != Vector3.ZERO else want
 
 
 ## Planar normalized direction from the kicker to a world target.
@@ -790,9 +798,49 @@ func _reception_quality() -> float:
 	var quality := 1.0
 	if attribute_modifiers != null:
 		quality *= attribute_modifiers.control_multiplier()
-	if aim_assist != null and _player != null and is_instance_valid(_player):
-		quality *= aim_assist.pressure_quality(_player.global_position)
-	return quality
+	return quality * pressure_quality()
+
+
+## Opponent pressure on this player: 1.0 free .. HumanAimAssist.PRESSURE_FLOOR tightly marked. Gameplay core fix: it
+## came only from the human aim assist before, so AI players (and humans with the assist off) never felt pressure.
+func pressure_quality() -> float:
+	if _player == null or not is_instance_valid(_player):
+		return 1.0
+	var p := _player.global_position
+	var t := _threat()
+	if t != Vector3.INF:
+		var d := Vector2(t.x - p.x, t.z - p.z).length()
+		return lerpf(HumanAimAssist.PRESSURE_FLOOR, 1.0, clampf(d / HumanAimAssist.PRESSURE_RADIUS, 0.0, 1.0))
+	if aim_assist != null:
+		return aim_assist.pressure_quality(p)
+	return 1.0
+
+
+## Spread multiplier for a kick struck on the move: pace adds up to +15 %, striking across or against the run up to
+## +45 % more on top (1.0 standing still or for a body without a controller).
+func motion_error_mult(aim: Vector3) -> float:
+	if _player == null or not is_instance_valid(_player) or aim == Vector3.ZERO:
+		return 1.0
+	var v := Vector3(_player.velocity.x, 0.0, _player.velocity.z)
+	var pace := clampf(v.length() / 8.0, 0.0, 1.0)
+	if pace <= 0.0:
+		return 1.0
+	var across := (1.0 - v.normalized().dot(Vector3(aim.x, 0.0, aim.z).normalized())) * 0.5
+	return 1.0 + pace * (0.15 + 0.45 * across)
+
+
+## Error (deg) of a pass-family kick along `aim`: the passing rating, worse under pressure, on the move and off the
+## weak foot (0 for a player without attribute modifiers, as before).
+func pass_error_for(aim: Vector3) -> float:
+	if attribute_modifiers == null:
+		return 0.0
+	var deg := attribute_modifiers.pass_error_degrees()
+	deg *= 1.0 + config.pass_pressure_error * (1.0 - pressure_quality()) / 0.2
+	deg *= motion_error_mult(aim)
+	var ball := get_tracked_ball()
+	if ball != null:
+		deg /= attribute_modifiers.foot_quality(_ball_side(ball))
+	return deg
 
 
 # --- State machine (derived each tick — lockup-proof) ----------------------------
