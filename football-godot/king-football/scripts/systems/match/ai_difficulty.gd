@@ -66,6 +66,11 @@ static func keeper_speed_factor(difficulty: int) -> float:
 	return 1.0
 
 
+## Phase 2: how many team-mates of the carrier find a support spot (reading of space): easy 3, normal 4, hard 5.
+static func support_players(difficulty: int) -> int:
+	return [3, 4, 5][clampi(difficulty, 0, 2)]
+
+
 ## Metres added to the tactics' pressing trigger distance for the AI team
 ## (positive = presses later). Applied in `MatchAIDriver` through
 ## `TeamAI.pressers`; NORMAL adds nothing.

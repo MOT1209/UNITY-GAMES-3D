@@ -74,6 +74,8 @@ var _react_left := -1.0
 ## Phase 2: seconds the keeper is still "set" after biting on a fake shot (he cannot start reading a shot meanwhile).
 var _planted := 0.0
 var fake_bites := 0          # Phase 1: reaction still running for the shot in flight (s); < 0 = none
+## Phase 2: set each tick by `MatchAIDriver` while an opponent runs at goal with nobody in the way (narrow the angle).
+var one_on_one := false
 var gk_visual: GoalkeeperVisual
 ## Optional per-player ratings (MatchManager sets it). Without it the keeper
 ## behaves exactly as tuned (factor 1.0), so the demo scene is unchanged.
@@ -95,6 +97,7 @@ func reset_to(home_pos: Vector3, facing_z: float) -> void:
 	velocity = Vector3.ZERO
 	rotation.y = 0.0 if facing_z < 0.0 else PI
 	state = State.GUARD
+	one_on_one = false
 	_react_cooldown = 0.0
 	_react_left = -1.0
 	_timer = 0.0
@@ -150,6 +153,15 @@ func _guard(delta: float) -> void:
 			0.0, 1.0)
 	var tx := clampf(bp.x * 0.22, -goal_half_width + 0.5, goal_half_width - 0.5)
 	var tz := goal_z - gs * (guard_depth + (0.0 if penalty_mode else closeness * 2.5))
+	if not penalty_mode:
+		var depth := guard_depth + closeness * 2.5
+		if one_on_one:
+			# narrow the angle: come off the line towards the carrier, at most ONE_ON_ONE_DEPTH m (never a blind rush)
+			var ball_dist := Vector2(bp.x, bp.z - goal_z).length()
+			depth = clampf(ball_dist * 0.4, depth, ONE_ON_ONE_DEPTH)
+		var g := guard_target(bp, goal_z, gs, goal_half_width, depth)
+		tx = g.x
+		tz = g.z
 	var to := Vector3(tx, 0.0, tz) - position
 	to.y = 0.0
 	velocity = Vector3.ZERO
@@ -167,6 +179,26 @@ func _guard(delta: float) -> void:
 
 	_check_catch()
 	_read_shot(delta)
+
+
+## Phase 2 positioning: the keeper stands on the bisector of the angle the ball sees between the two posts, `depth` m
+## off the line (the classic "narrow the angle" spot: from wide he covers the near post, centrally he stays central).
+## Before, he stood at 0.22 x the ball's x whatever the angle. x stays inside the posts (0.3 m in).
+const ONE_ON_ONE_DEPTH := 7.0
+
+
+static func guard_target(ball: Vector3, goal_z: float, gs: float, half_width: float, depth: float) -> Vector3:
+	var z := goal_z - gs * depth
+	var a := Vector3(-half_width, 0.0, goal_z) - Vector3(ball.x, 0.0, ball.z)
+	var b := Vector3(half_width, 0.0, goal_z) - Vector3(ball.x, 0.0, ball.z)
+	var limit := half_width - 0.3
+	if a.length() < 0.01 or b.length() < 0.01:
+		return Vector3(clampf(ball.x, -limit, limit), 0.0, z)
+	var bis := (a.normalized() + b.normalized())
+	if absf(bis.z) < 0.001 or (ball.z - z) * gs > 0.0:
+		return Vector3(clampf(ball.x, -limit, limit), 0.0, z)    # ball level with or behind the spot: mirror it
+	var s := (z - ball.z) / bis.z
+	return Vector3(clampf(ball.x + bis.x * s, -limit, limit), 0.0, z)
 
 
 ## Where the ball in flight crosses the keeper's plane: {t, px} — empty when it is no shot on this goal (slow, away,

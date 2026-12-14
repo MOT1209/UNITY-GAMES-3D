@@ -125,6 +125,19 @@ var _pause_left: float = 0.5
 var _needs_reset: bool = true
 var _half_handled: bool = false
 var _manager_timer: float = 0.0
+## Phase 2 team intelligence (MatchAIDriver / ManagerAI): the side that had the ball last, until when (match clock)
+## each side counter-attacks / counter-presses, and each AI manager's memory (cooldown, what it changed).
+var ai_last_owner_side := ""
+var ai_counter_until := {"home": -1.0, "away": -1.0}
+var ai_counterpress_until := {"home": -1.0, "away": -1.0}
+var ai_manager_memory := {"home": {}, "away": {}}
+## Phase 3: the restart being taken ({kind, side, spot, t}; {} in open play, set by `MatchRules.restart_from`), what each
+## side has seen of the other's attacks ({left, centre, right} samples, see `TeamAI.flank_bias`), and AI decision
+## counters for the quality probe (corner crosses, short goal kicks, counters, tactic changes ...).
+var set_piece := {}
+var ai_scout := {"home": {}, "away": {}}
+var ai_events := {}
+var _scout_timer := 0.0
 var _heat_timer: float = 0.0
 var _finished_emitted: bool = false
 var _clock: float = 0.0
