@@ -115,7 +115,7 @@ static func _keeper(ctx: Dictionary, out: Dictionary) -> Dictionary:
 ## accuracy and speed stay with the physics and `AttributeModifiers`). Every factor is exactly 1.0 at rating 50, so a
 ## player without ratings decides as before.
 ##   vision    - how far he looks for a pass (max_dist x 0.8 .. 1.2)
-##   composure - how close an opponent must be before he feels pressed (pressure_radius x 1.25 .. 0.75)
+##   composure - how close an opponent must be before he feels pressed (pressure_radius x 1.125 .. 0.875; halved after the first full measurement: passes fell 120+ -> 104)
 ##   decisions - how good a chance he waits for (shot threshold x 0.8 .. 1.2) and how early he releases a forward pass
 ## A counter-attack (`ctx.counter`, set by `MatchAIDriver` after a turnover with space) releases the ball forward sooner.
 static func reading(ctx: Dictionary) -> Dictionary:
@@ -130,7 +130,7 @@ static func reading(ctx: Dictionary) -> Dictionary:
 	var prof: Dictionary = ctx.get("profile", {})
 	return {
 		"max_dist": float(prof.get("max_dist", 35.0)) * (0.8 + 0.4 * vision),
-		"pressure_radius": float(prof.get("pressure_radius", 4.0)) * (1.25 - 0.5 * composure),
+		"pressure_radius": float(prof.get("pressure_radius", 4.0)) * (1.125 - 0.25 * composure),
 		"shot_select": 0.8 + 0.4 * decisions,
 		# Phase 3 match context: chasing the game releases the ball forward sooner, protecting a lead keeps it
 		"advance_gain": ADVANCE_PASS_GAIN * (1.3 - 0.6 * decisions) * (COUNTER_GAIN_FACTOR if ctx.get("counter", false) else 1.0)
