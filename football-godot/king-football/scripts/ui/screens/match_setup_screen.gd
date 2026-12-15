@@ -5,8 +5,8 @@ extends HubScreen
 
 var _home := 0
 var _away := 1
-var _duration := 2
-var _difficulty := 1
+var _duration := maxi(0, MatchSetup.ALLOWED_DURATIONS.find(int(GameSettings.get_value("quick_match", "duration"))))
+var _difficulty := maxi(0, MatchSetup.DIFFICULTIES.find(str(GameSettings.get_value("quick_match", "difficulty"))))
 var _human := 0
 var _weather := 0
 var _time := 0
@@ -56,11 +56,17 @@ func build() -> void:
 	grid.add_child(bo)
 	grid.add_child(UIKit.label(Loc.t("SETUP_DURATION_REAL_MINUTES"), 15, UIKit.MUTED))
 	var durations: Array = MatchSetup.ALLOWED_DURATIONS.map(func(d: int) -> String: return Loc.f("SETUP_MINUTES", d))
-	var dop := UIKit.option(durations, _duration, func(i: int) -> void: _duration = i)
+	var dop := UIKit.option(durations, _duration, func(i: int) -> void:
+		_duration = i
+		GameSettings.set_value("quick_match", "duration", MatchSetup.ALLOWED_DURATIONS[i]))
 	dop.name = "DurationOption"
 	grid.add_child(dop)
 	grid.add_child(UIKit.label(Loc.t("SETUP_DIFFICULTY"), 15, UIKit.MUTED))
-	grid.add_child(UIKit.option(Loc.enum_names("DIFFICULTY", MatchSetup.DIFFICULTIES), _difficulty, func(i: int) -> void: _difficulty = i))
+	var dif := UIKit.option(Loc.enum_names("DIFFICULTY", MatchSetup.DIFFICULTIES), _difficulty, func(i: int) -> void:
+		_difficulty = i
+		GameSettings.set_value("quick_match", "difficulty", MatchSetup.DIFFICULTIES[i]))
+	dif.name = "DifficultyOption"
+	grid.add_child(dif)
 	grid.add_child(UIKit.label(Loc.t("SETUP_YOU_CONTROL"), 15, UIKit.MUTED))
 	grid.add_child(UIKit.option(Loc.enum_names("SIDE", MatchSetup.SIDES), _human, func(i: int) -> void: _human = i))
 	grid.add_child(UIKit.label(Loc.t("SETTINGS_SWITCH_MODE"), 15, UIKit.MUTED))

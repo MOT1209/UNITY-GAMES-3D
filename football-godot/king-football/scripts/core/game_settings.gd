@@ -27,6 +27,7 @@ const DEFAULTS := {
 	"controls": {"aim_assist": true, "vibration": true, "touch_button_scale": 1.0},
 	"developer": {"enabled": false},
 	"ui": {"nav_hidden": false},
+	"quick_match": {"duration": 5, "difficulty": "normal"},      # last choice on the match setup screen
 }
 
 ## Phones start lighter (cooler, longer battery); players can raise it in the settings.
@@ -95,6 +96,10 @@ static func _sanitize(section_name: String, key: String, v: Variant) -> Variant:
 			return v if str(v) in PLAYER_MODELS else fallback
 		"controls/touch_button_scale":
 			return clampf(float(v), 0.8, 1.4)
+		"quick_match/duration":
+			return int(v) if int(v) in MatchSetup.ALLOWED_DURATIONS else fallback
+		"quick_match/difficulty":
+			return v if str(v) in MatchSetup.DIFFICULTIES else fallback
 	if fallback is float:
 		return clampf(float(v), 0.0, 1.0)
 	if fallback is bool:

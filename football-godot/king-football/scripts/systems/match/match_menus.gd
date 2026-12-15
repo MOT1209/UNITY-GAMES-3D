@@ -47,7 +47,8 @@ static func show_results(m: MatchManager, report: Dictionary, db: Node) -> Match
 	layer.name = "ResultsLayer"
 	layer.layer = RESULTS_LAYER
 	m.add_child(layer)
-	var view := MatchResultsView.create(report, db)
+	var view := MatchResultsView.create(report, db, m.setup != null and m.setup.competition_id == "")
 	view.continue_pressed.connect(m._on_results_continue)
+	view.rematch_pressed.connect(m.restart_match)
 	layer.add_child(view)
 	return view

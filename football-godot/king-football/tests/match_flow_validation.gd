@@ -34,6 +34,8 @@ func _ready() -> void:
 	await _test_save_restore()
 	_test_damaged_saves()
 	await _test_results_and_exactly_once()
+	await _test_free_match_and_rematch()
+	_test_quick_match_settings()
 	await _test_results_languages()
 	for f in [SAVE, SAVE + ".bak", SAVE + ".tmp"]:
 		DirAccess.remove_absolute(f)
@@ -340,6 +342,7 @@ func _test_results_and_exactly_once() -> void:
 	await _frames(12)                                  # the engine reaches full time and finishes by itself
 	_check(m.state.phase == MatchState.Phase.FINISHED and finished[0] == 1, "full time reached, match_finished emitted once")
 	_check(m.results_view != null and m.results_view.find_child("ContinueButton", true, false) != null, "the results screen is shown")
+	_check(m.results_view.find_child("RematchButton", true, false) == null, "a competition fixture offers no rematch (it is played once)")
 	var score := m.results_view.find_child("ScoreLabel", true, false) as Label
 	_check(score.text == "1 - 0", "results show the real score", score.text)
 	_check(score.text_direction == Control.TEXT_DIRECTION_LTR, "regression: the score label is forced left-to-right (an Arabic label used to show 0 - 1 for 1 - 0)")
@@ -388,6 +391,57 @@ func _test_results_and_exactly_once() -> void:
 	app.career = null
 	app.user_team_id = ""
 	app.pending_fixture = {}
+
+
+## Phase 5: a free match (match setup) with a career loaded leaves the career untouched, and offers a rematch.
+func _test_free_match_and_rematch() -> void:
+	_fixture_career()
+	app.pending_fixture = {}
+	var m := _match(31, 2, "home")
+	_play(m)
+	var scorer: String = m.entries["home"][9]["player_id"]
+	var sent_off: String = m.entries["home"][4]["player_id"]
+	m.state.goal("home", scorer)
+	m.state.kick_off()
+	m.state.record_foul("home", sent_off, m.entries["away"][9]["player_id"], "red")
+	m.state.half = 2
+	m.state.elapsed = m.state.duration_seconds - 0.01
+	await _frames(12)
+	_check(m.state.phase == MatchState.Phase.FINISHED and gm.last_match_report.get("source", "") == "engine", "the free match finished with an engine report")
+	_check(app.career.match_log.is_empty() and not app.career.player_stats.has(scorer), "a free match is not written to the career's match log or player totals")
+	_check(db.get_player(sent_off).status != PlayerData.Status.SUSPENDED and not app.career.yellow_counts.has(sent_off),
+			"a red card in a free match does not ban the career player")
+	var again := m.results_view.find_child("RematchButton", true, false) as Button
+	_check(again != null and again.text == Loc.t("RESULT_REMATCH"), "the results of a free match offer a rematch")
+	var restarted: Array = []
+	m.restart_requested.connect(func(s: MatchSetup) -> void: restarted.append(s))
+	again.pressed.emit()
+	_check(restarted.size() == 1 and (restarted[0] as MatchSetup).home_id == TEAM_H and (restarted[0] as MatchSetup).away_id == TEAM_A
+			and (restarted[0] as MatchSetup).competition_id == "", "rematch restarts the same free match")
+	m.queue_free()
+	await get_tree().process_frame
+	app.career = null
+	app.user_team_id = ""
+
+
+## Phase 5: the match setup screen remembers the last duration and difficulty; bad saved values fall back.
+func _test_quick_match_settings() -> void:
+	var real_path := GameSettings.settings_path
+	GameSettings.settings_path = "user://test_saves/quick_match_settings.cfg"
+	DirAccess.remove_absolute(GameSettings.settings_path)
+	var screen_script := load("res://scripts/ui/screens/match_setup_screen.gd")
+	var fresh: Node = screen_script.new()
+	_check(MatchSetup.ALLOWED_DURATIONS[fresh._duration] == 5 and MatchSetup.DIFFICULTIES[fresh._difficulty] == "normal", "defaults: 5 minutes, normal")
+	fresh.free()
+	GameSettings.set_value("quick_match", "duration", 10)
+	GameSettings.set_value("quick_match", "difficulty", "hard")
+	var again: Node = screen_script.new()
+	_check(MatchSetup.ALLOWED_DURATIONS[again._duration] == 10 and MatchSetup.DIFFICULTIES[again._difficulty] == "hard", "the last duration and difficulty are restored")
+	again.free()
+	_check(GameSettings.set_value("quick_match", "duration", 7) == 5 and GameSettings.set_value("quick_match", "difficulty", "godlike") == "normal",
+			"invalid saved values fall back to the defaults")
+	DirAccess.remove_absolute(GameSettings.settings_path)
+	GameSettings.settings_path = real_path
 
 
 func _test_results_languages() -> void:

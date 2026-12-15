@@ -468,11 +468,12 @@ func play_match(setup: MatchSetup, fixture: Dictionary = {}) -> String:
 
 
 func _on_match_finished(result: MatchResult) -> void:
-	var gm := get_node_or_null("/root/GameManager")
-	if career != null and gm != null:
-		career.record_match(gm.get("last_match_report"), str(pending_fixture.get("competition_id", "")))      # idempotent by match uid
+	# A free match (match setup, rematch) has no fixture: it must not touch the career (bans, injuries, season stats).
 	if pending_fixture.is_empty() or career == null:
 		return
+	var gm := get_node_or_null("/root/GameManager")
+	if gm != null:
+		career.record_match(gm.get("last_match_report"), str(pending_fixture.get("competition_id", "")))      # idempotent by match uid
 	var comp_id: String = pending_fixture.get("competition_id", "")
 	var err := career.submit_result(comp_id, result)
 	last_message = Loc.t("HUB_RESULT_RECORDED") if err == "" else Loc.f("HUB_RESULT_NOT_RECORDED", err)
