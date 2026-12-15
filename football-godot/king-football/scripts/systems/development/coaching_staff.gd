@@ -406,14 +406,10 @@ func seed_starter_staff(club_reputation: int, season: int) -> void:
 	if initialized:
 		return
 	initialized = true
-	var bias := clampf((float(club_reputation) - 50.0) / 12.0, -3.0, 4.0) - 1.5   # starter coaches are modest
 	for dept in DevConfig.DEPARTMENTS:
 		if not in_department(dept).is_empty():
 			continue
-		var rng := _rng(seed_value, "starter", dept)
-		var c := generate_candidate(dept, rng, 0, bias)
-		c["overall"] = clampi(int(c["overall"]), 3, 12)
-		c["salary"] = salary_demand(c)
+		var c := starter_coach(dept, club_reputation)
 		c["years"] = 2
 		c["signed_season"] = season
 		c["expiry_season"] = season + 1
@@ -423,6 +419,24 @@ func seed_starter_staff(club_reputation: int, season: int) -> void:
 			c.erase(k)
 		coaches.append(c)
 	fill_market(0)
+
+
+## The modest coach a club of this reputation starts with in `dept` (deterministic per `seed_value`).
+func starter_coach(dept: String, club_reputation: int) -> Dictionary:
+	var bias := clampf((float(club_reputation) - 50.0) / 12.0, -3.0, 4.0) - 1.5   # starter coaches are modest
+	var c := generate_candidate(dept, _rng(seed_value, "starter", dept), 0, bias)
+	c["overall"] = clampi(int(c["overall"]), 3, 12)
+	c["salary"] = salary_demand(c)
+	return c
+
+
+## Weekly wages of a full starter staff (one coach per department): what an AI club pays for its coaches.
+static func starter_wage_bill(club_reputation: int, seed_: int) -> int:
+	var s := CoachingStaff.new(seed_)
+	var w := 0
+	for dept in DevConfig.DEPARTMENTS:
+		w += int(s.starter_coach(dept, club_reputation)["salary"])
+	return w
 
 
 func to_dict() -> Dictionary:

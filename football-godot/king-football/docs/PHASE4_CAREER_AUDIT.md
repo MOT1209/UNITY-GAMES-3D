@@ -66,16 +66,38 @@ Real pack (`real_2025`, 297 AI clubs):
 Fictional world (7 AI clubs), season 7: before median 1.16x (min 0.84, max 1.18); after median 1.01x (min 0.85, max 1.05); no club at or
 below zero.
 
-Verdict: on the real pack, growth is cut by about a third at the median and roughly in half at the top. The fictional world, which was
-already balanced, stays balanced. No club goes bankrupt. Balances still rise from season 4 onward, because once a club's facilities are
-complete the only remaining sink is upkeep. Possible next sink: AI staff wages, which the managed club pays and AI clubs do not. That
-needs a design decision on the size of the wages, so it was not added.
+Verdict after the facilities change alone: on the real pack, growth was cut by about a third at the median and roughly in half at the
+top, but balances still rose from season 4 onward, because once a club's facilities are complete the only remaining sink is upkeep.
+
+## Second fix: AI clubs pay coaching staff wages
+The managed club pays its coaching staff every week, but AI clubs paid nothing. AI clubs now pay the wage bill of a full starter staff
+(one modest coach per department). `CoachingStaff.starter_coach` was extracted from `seed_starter_staff`; it uses the same RNG seeds
+and call order, so the user's starter staff is unchanged (`player_development_validation` 283 / 283). `CoachingStaff.starter_wage_bill`
+returns what AI clubs pay. A test checks that it equals the user's starter staff at the same reputation and seed. The bill is cached per
+club and recomputed once a season (reputation moves). It is deterministic, so it is not saved. Roughly 6-20k a week by reputation.
+
+Real pack with both fixes:
+
+| Season | Original median | Final median | Final min / p10 / p90 / max | Clubs below start | Clubs <= 0 |
+|---|---|---|---|---|---|
+| 1 | 1.28x | 1.16x | 0.92 / 1.03 / 1.57 / 2.23 | 8 | 0 |
+| 3 | 1.92x | 1.15x | 0.71 / 1.03 / 2.80 / 3.55 | 12 | 0 |
+| 5 | 2.65x | 1.23x | 0.83 / 1.02 / 3.43 / 4.68 | 17 | 0 |
+| 7 | 3.33x (p90 7.39, max 9.25) | 1.55x | 0.82 / 1.03 / 3.46 / 4.98 | 14 | 0 |
+
+The median season change in season 7 is +0.9 % of the opening balance (originally about +34 %), so growth has almost levelled off.
+Fictional world, season 7: median 1.01x (min 0.80, max 1.03), no club at or below zero. Its unchanged baseline was 1.16x.
+
+Final verdict: inflation is under control and no club goes bankrupt. The richest clubs are still 3.5-5x their opening balance, because
+they earn far more than a starter staff and complete facilities cost. Further tuning (for example AI transfer spending of surplus) needs
+more than one run per pack and was not done.
 
 ## Tests
 New checks:
 * `club_ops_validation` 64 / 64: an AI club without surplus does not invest; in the career week a rich AI club invests in facilities; the user's club is not run as an AI club; AI
   facilities survive save / load; a pre-Phase-4 save loads.
 * `phase9_manager_validation` 26 / 26: facilities stay with their club when the manager moves.
+* `club_ops_validation` (67 / 67 after the second fix): an AI club has a deterministic coaching wage bill; bigger clubs pay more; the AI bill equals the user's starter staff.
 
 Quick suite: see the PR description. The run was started on the unchanged tree, but the edits were made while it was in its first
 suites, so its results describe the changed code.

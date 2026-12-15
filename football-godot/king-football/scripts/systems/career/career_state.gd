@@ -147,6 +147,8 @@ func _run_step(step: String, run: Dictionary) -> void:
 					(ledgers[team_id] as FinanceLedger).record("salary", -wages, "Weekly wages", week, "FIN_WEEKLY_WAGES")
 					if team_id == club_id:
 						run["wages_paid"] = wages
+				if team_id != club_id:                             # AI clubs pay a starter coaching staff, as the user's club does
+					(ledgers[team_id] as FinanceLedger).record("salary", -_ai_staff_bill(team_id), "Staff wages", week, "FIN_STAFF_WAGES")
 				var share := market.lender_wage_share(team_id)     # wages of players loaned out (the lender's share)
 				if share > 0:
 					(ledgers[team_id] as FinanceLedger).record("salary", -share, "Loan wage share", week, "FIN_LOAN_WAGE_SHARE")
@@ -319,6 +321,15 @@ func to_dict() -> Dictionary:
 			"match_log": match_log.duplicate(true), "player_stats": player_stats.duplicate(true),
 			"season_stats": season_stats.duplicate(true), "sim_comp_stats": sim_comp_stats.duplicate(true), "manager": manager.to_dict(), "yellow_counts": yellow_counts.duplicate(),
 			"world_stats": world_stats.duplicate(true), "world_stats_legacy": world_stats_legacy, "continental": continental.to_dict() if continental != null else {}, "award_history": award_history.duplicate(true), "events": events.duplicate(true), "inbox": inbox.to_dict(), "training": training.to_dict(), "delegation": delegation.to_dict(), "morale": morale.to_dict(), "fan_mood": fan_mood, "board": board.to_dict(), "facilities": facilities.to_dict(), "ai_facilities": _ai_facilities_dict(), "economy": economy.to_dict(), "progress": progress.to_dict(), "world": world.to_dict(), "media": media.to_dict(), "relations": relations.to_dict(), "settings": settings.to_dict(), "pending_press": pending_press.duplicate(), "national": national.to_dict(), "staff": staff.to_dict(), "development": development.to_dict(), "season_extras": season_extras.duplicate(true)}
+
+
+## Weekly coaching wages of an AI club, recomputed once a season (reputation moves). Deterministic, so not saved.
+func _ai_staff_bill(team_id: String) -> int:
+	var cached: Array = _ai_staff_cache.get(team_id, [])
+	if cached.is_empty() or int(cached[0]) != season:
+		cached = [season, CoachingStaff.starter_wage_bill(int(db.get_team(team_id).reputation), hash(team_id))]
+		_ai_staff_cache[team_id] = cached
+	return int(cached[1])
 
 
 func _ai_facilities_dict() -> Dictionary:

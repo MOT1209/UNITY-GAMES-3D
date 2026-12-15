@@ -108,6 +108,15 @@ func _test_ai_facilities_in_career() -> void:
 	var back := CareerState.from_dict(c.db, JSON.parse_string(JSON.stringify(c.to_dict())))
 	var bf: Facilities = back.ai_facilities.get(ai_id)
 	_check(bf != null and bf.to_dict() == f.to_dict(), "AI facilities survive save / load")
+	var bill := c._ai_staff_bill(ai_id)
+	_check(bill > 0 and bill == CoachingStaff.starter_wage_bill(int(c.db.get_team(ai_id).reputation), hash(ai_id)), "an AI club has a deterministic coaching wage bill")
+	_check(CoachingStaff.starter_wage_bill(90, 7) > CoachingStaff.starter_wage_bill(10, 7), "a bigger club pays its coaches more")
+	var mine := CoachingStaff.new(5)
+	mine.seed_starter_staff(60, 1)
+	var same := 0
+	for co in mine.coaches:
+		same += int(co["salary"])
+	_check(same == CoachingStaff.starter_wage_bill(60, 5), "AI clubs pay exactly what the user's starter staff costs")
 	var old_save := c.to_dict()
 	old_save.erase("ai_facilities")
 	_check(CareerState.from_dict(c.db, JSON.parse_string(JSON.stringify(old_save))).ai_facilities.is_empty(), "a save from before Phase 4 loads with level-1 AI facilities")

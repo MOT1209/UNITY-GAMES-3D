@@ -85,6 +85,7 @@ var world := WorldLife.new()            # C5
 var progress := ManagerProgress.new()    # C8
 var economy := Economy.new()            # C7
 var facilities := Facilities.new()      # C2.5
+var _ai_staff_cache: Dictionary = {}     # AI club id -> [season, weekly coaching wages]
 var ai_facilities: Dictionary = {}      # AI club id -> Facilities: same upgrade rule, costs and upkeep as the user's club (money sink, P4)
 var staff := StaffTeam.new()            # C2.6
 var development := DevelopmentState.new()   # KING Player Development System: coaching staff, plans, history (saved under "development")
