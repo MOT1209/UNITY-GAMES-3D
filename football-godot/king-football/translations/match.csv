@@ -1,5 +1,6 @@
 key,en,de,ar
 RESULT_WIN,Victory,Sieg,فوز
+RESULT_REMATCH,Rematch,Revanche,إعادة اللقاء
 RESULT_DRAW,Draw,Unentschieden,تعادل
 RESULT_LOSS,Defeat,Niederlage,خسارة
 RESULT_PENALTIES,Penalty shoot-out: %d - %d,Elfmeterschießen: %d - %d,ركلات الترجيح: %d - %d

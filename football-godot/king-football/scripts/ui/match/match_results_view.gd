@@ -7,15 +7,19 @@ extends PanelContainer
 ## match. A report of a quick-simulated match has only the score, so nothing else is shown.
 
 signal continue_pressed
+## Only offered for a free match (no competition fixture): a fixture is played once.
+signal rematch_pressed
 
 var report: Dictionary = {}
 var _db: Node
+var _can_rematch := false
 
 
-static func create(p_report: Dictionary, db: Node) -> MatchResultsView:
+static func create(p_report: Dictionary, db: Node, can_rematch := false) -> MatchResultsView:
 	var v := MatchResultsView.new()
 	v.report = p_report
 	v._db = db
+	v._can_rematch = can_rematch
 	v.name = "MatchResultsView"
 	v._build()
 	return v
@@ -100,8 +104,14 @@ func _build() -> void:
 		col.add_child(_ratings())
 	var cont := UIKit.button(Loc.t("COMMON_CONTINUE"), func() -> void: continue_pressed.emit(), 220)
 	cont.name = "ContinueButton"
-	cont.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(cont)
+	var bar := UIKit.hbox(12)
+	bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar.add_child(cont)
+	if _can_rematch:
+		var again := UIKit.button(Loc.t("RESULT_REMATCH"), func() -> void: rematch_pressed.emit(), 220)
+		again.name = "RematchButton"
+		bar.add_child(again)
+	col.add_child(bar)
 	cont.grab_focus.call_deferred()
 
 
