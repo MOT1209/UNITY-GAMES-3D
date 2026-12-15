@@ -101,9 +101,15 @@ func _test_career() -> void:
 	var offers := c.job_offers()
 	_check(offers.size() >= 3, "a manager always has offers")
 	var target: String = offers[0]["club_id"]
+	var old_club := c.club_id
+	var old_fac := c.facilities
+	var target_fac := Facilities.new()
+	target_fac.levels["stadium"] = 3
+	c.ai_facilities[target] = target_fac
 	_check(c.take_job(target) == "" and c.club_id == target and not c.manager.unemployed and c.manager.confidence == ManagerProfile.START_CONFIDENCE and not c.manager.objective.is_empty(),
 			"taking an offered job changes the club, resets confidence and sets a new objective")
 	_check(c.take_job(target) != "", "a manager who already has a club cannot take another job")
+	_check(c.facilities == target_fac and c.ai_facilities.get(old_club) == old_fac and not c.ai_facilities.has(target), "facilities stay with their club when the manager moves")
 	var rep := c.manager.reputation
 	_check(c.resign() == "" and c.manager.unemployed and c.manager.reputation == rep - 2 and c.manager.history[c.manager.history.size() - 1]["event"] == "resigned", "resigning leaves the club and costs reputation")
 	_check(c.resign() != "", "an unemployed manager cannot resign again")

@@ -147,6 +147,8 @@ func _run_step(step: String, run: Dictionary) -> void:
 					(ledgers[team_id] as FinanceLedger).record("salary", -wages, "Weekly wages", week, "FIN_WEEKLY_WAGES")
 					if team_id == club_id:
 						run["wages_paid"] = wages
+				if team_id != club_id:                             # AI clubs pay a starter coaching staff, as the user's club does
+					(ledgers[team_id] as FinanceLedger).record("salary", -_ai_staff_bill(team_id), "Staff wages", week, "FIN_STAFF_WAGES")
 				var share := market.lender_wage_share(team_id)     # wages of players loaned out (the lender's share)
 				if share > 0:
 					(ledgers[team_id] as FinanceLedger).record("salary", -share, "Loan wage share", week, "FIN_LOAN_WAGE_SHARE")
@@ -196,6 +198,7 @@ func _run_step(step: String, run: Dictionary) -> void:
 				inbox.add("fac_done:%s:%d:%d" % [k, season, week], season, week, "board", "INBOX_FACILITY_DONE", [str(k)], {})
 			staff.weekly(ledger(), week)
 			economy.weekly_loan(ledger(), week)
+			_ai_facilities_week()
 			if week == 1:
 				world.play_super_cup(self)
 			if week % 4 == 0:
@@ -317,7 +320,37 @@ func to_dict() -> Dictionary:
 			"pyramids": _pyramids_dict(), "club_levels": club_levels.duplicate(),
 			"match_log": match_log.duplicate(true), "player_stats": player_stats.duplicate(true),
 			"season_stats": season_stats.duplicate(true), "sim_comp_stats": sim_comp_stats.duplicate(true), "manager": manager.to_dict(), "yellow_counts": yellow_counts.duplicate(),
-			"world_stats": world_stats.duplicate(true), "world_stats_legacy": world_stats_legacy, "continental": continental.to_dict() if continental != null else {}, "award_history": award_history.duplicate(true), "events": events.duplicate(true), "inbox": inbox.to_dict(), "training": training.to_dict(), "delegation": delegation.to_dict(), "morale": morale.to_dict(), "fan_mood": fan_mood, "board": board.to_dict(), "facilities": facilities.to_dict(), "economy": economy.to_dict(), "progress": progress.to_dict(), "world": world.to_dict(), "media": media.to_dict(), "relations": relations.to_dict(), "settings": settings.to_dict(), "pending_press": pending_press.duplicate(), "national": national.to_dict(), "staff": staff.to_dict(), "development": development.to_dict(), "season_extras": season_extras.duplicate(true)}
+			"world_stats": world_stats.duplicate(true), "world_stats_legacy": world_stats_legacy, "continental": continental.to_dict() if continental != null else {}, "award_history": award_history.duplicate(true), "events": events.duplicate(true), "inbox": inbox.to_dict(), "training": training.to_dict(), "delegation": delegation.to_dict(), "morale": morale.to_dict(), "fan_mood": fan_mood, "board": board.to_dict(), "facilities": facilities.to_dict(), "ai_facilities": _ai_facilities_dict(), "economy": economy.to_dict(), "progress": progress.to_dict(), "world": world.to_dict(), "media": media.to_dict(), "relations": relations.to_dict(), "settings": settings.to_dict(), "pending_press": pending_press.duplicate(), "national": national.to_dict(), "staff": staff.to_dict(), "development": development.to_dict(), "season_extras": season_extras.duplicate(true)}
+
+
+## Weekly coaching wages of an AI club, recomputed once a season (reputation moves). Deterministic, so not saved.
+func _ai_staff_bill(team_id: String) -> int:
+	var cached: Array = _ai_staff_cache.get(team_id, [])
+	if cached.is_empty() or int(cached[0]) != season:
+		cached = [season, CoachingStaff.starter_wage_bill(int(db.get_team(team_id).reputation), hash(team_id))]
+		_ai_staff_cache[team_id] = cached
+	return int(cached[1])
+
+
+func _ai_facilities_dict() -> Dictionary:
+	var out := {}
+	for k in ai_facilities:
+		out[k] = (ai_facilities[k] as Facilities).to_dict()
+	return out
+
+
+## Every AI club invests in its facilities by `Facilities.ai_develop` (an upgrade only when it costs under 15 % of the balance)
+## and pays the same weekly upkeep as the user's club. Before Phase 4 AI clubs had no such spending and their balances only grew.
+func _ai_facilities_week() -> void:
+	for team_id in ledgers:
+		if team_id == club_id:
+			continue
+		if not ai_facilities.has(team_id):
+			ai_facilities[team_id] = Facilities.new()
+		var f: Facilities = ai_facilities[team_id]
+		var l: FinanceLedger = ledgers[team_id]
+		Facilities.ai_develop(f, l, week, hash([team_id, season, week]))
+		f.weekly(l, week)
 
 
 func _pyramids_dict() -> Dictionary:
@@ -425,6 +458,11 @@ static func from_dict(p_db: Node, d: Dictionary) -> CareerState:
 	c.market.ban_check = Callable(c.economy, "is_banned")
 	c.market.buyer_price_factor = Callable(c, "_buyer_price_factor")
 	c.facilities = Facilities.from_dict(d.get("facilities", {}) as Dictionary)
+	var aif: Variant = d.get("ai_facilities", {})            # absent in saves before Phase 4: every AI club starts at level 1
+	if typeof(aif) == TYPE_DICTIONARY:
+		for k in aif:
+			if typeof(aif[k]) == TYPE_DICTIONARY and str(k) != c.club_id:
+				c.ai_facilities[str(k)] = Facilities.from_dict(aif[k])
 	c.staff = StaffTeam.from_dict(d.get("staff", {}) as Dictionary)
 	c.development = DevelopmentState.from_dict(d.get("development", {}) as Dictionary)
 	c.staff.coaching_link = c.development.coaching
